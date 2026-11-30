@@ -33,7 +33,6 @@
       "name": "corpus_benchmark",
       "title": "testing",
       "corpus": "D:/hkc/nli_filter2/dataset/corpus_benchmark",
-      "output": "D:/hkc/nli_filter2/dataset/out_corpus_benchmark",
       "editable": true
     },
      {
