@@ -53,7 +53,9 @@ The other document fields are kept as they are. Document sets have no side, so `
 
 **In the viewer** such a document is **as expected only when its strictest action and every paragraph match** (the
 document page lists "¶1 keep → keep ✓ …", with the paragraph's label and clarity on hover; the run page shows "N ¶ ✗").
-Expected vs result shows a **paragraphs** score (ok / n in how many documents) under the line counts. A paragraph
+Expected vs result shows a **paragraphs** score (ok / n in how many documents) under the line counts. The **Experiment** page does the same after "Run draft and base": "¶ base 2/3, draft 3/3" next to the
+expected badge, and in each Whole line every paragraph with "expected keep ✓ / ✗" (an edited text is checked while it
+still has as many paragraphs as expected). A paragraph
 without a keyword or marker is not checked and gets "none": the quick profile counts it as keep, strict does not. If
 the run's paragraph settings split a document differently, only the line is checked. On 2026-11-30: 10 documents, 82
 paragraphs (L3 has a `flag` paragraph, so its line expects `flag`; see the open point on flag lines below).

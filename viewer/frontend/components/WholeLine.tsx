@@ -5,6 +5,7 @@
 // go, "edited" (or "removed": too little left, or --max-removed-share / --drop-if-first-cut). The expected check uses
 // the strictest paragraph action (remove > review > keep > pass). Line unit: the strictest paragraph decides the line.
 import type { FlowPolicyData, LabelDocResp, LabelParagraph } from "@/lib/types";
+import type { ParaCheck } from "@/lib/expected";
 import { actionClass } from "./LabelRunView";
 
 const STRICT: Record<string, number> = { pass: 0, keep: 1, review: 2, remove: 3 };
@@ -19,25 +20,41 @@ export function decidingParagraph(paras: LabelParagraph[]): number | null {
   return best;
 }
 
-export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expected, testid }: {
+export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expected, checks, testid }: {
   text: string; row: Row; policy: FlowPolicyData | null; unit?: string; reviewAs?: string;
   sel?: number; onSel?: (i: number) => void;
   /** the line's expected action and whether the strictest action matches it (null = no expected result) */
   expected?: { action: string; ok: boolean | null } | null;
+  /** a benchmark document: every paragraph's expected vs got, in text order (see lib/expected.ts paraChecks) */
+  checks?: ParaCheck[] | null;
   testid?: string;
 }) {
   const paras = (row.paragraphs || []).slice().sort((a, b) => a.span[0] - b.span[0]);
   const order = (row.paragraphs || []).map((p) => paras.indexOf(p));   // row order -> text order
   // the text in order: the checked paragraphs and the text between them (not checked)
-  const all: ({ kind: "para"; p: LabelParagraph; i: number } | { kind: "gap"; text: string })[] = [];
+  const all: ({ kind: "para"; p: LabelParagraph; i: number; at: number } | { kind: "gap"; text: string; at: number })[] = [];
+  const gaps = (s: number, e: number) => {
+    let off = s;
+    for (const g of text.slice(s, e).split(/(\n\s*\n)/)) {
+      if (g.trim() && !/^\n\s*\n$/.test(g)) all.push({ kind: "gap", text: g.trim(), at: off + (g.length - g.trimStart().length) });
+      off += g.length;
+    }
+  };
   let pos = 0;
   paras.forEach((p) => {
-    const gap = text.slice(pos, p.span[0]);
-    for (const g of gap.split(/\n\s*\n/)) if (g.trim()) all.push({ kind: "gap", text: g.trim() });
-    all.push({ kind: "para", p, i: (row.paragraphs || []).indexOf(p) });
+    gaps(pos, p.span[0]);
+    all.push({ kind: "para", p, i: (row.paragraphs || []).indexOf(p), at: p.span[0] });
     pos = p.span[1];
   });
-  for (const g of text.slice(pos).split(/\n\s*\n/)) if (g.trim()) all.push({ kind: "gap", text: g.trim() });
+  gaps(pos, text.length);
+  const checkAt = (at: number) => checks?.find((c) => at >= c.span[0] && at < c.span[1]) || null;
+  const checkMark = (at: number) => {
+    const c = checkAt(at);
+    return c ? <span className="faint" style={{ fontSize: 11.5 }} title={[c.label || c.note, c.clarity ? `${c.clarity}${c.clarity_reason ? `: ${c.clarity_reason}` : ""}` : ""].filter(Boolean).join(" · ")}>
+      {" "}· expected <span className={`badge ${actionClass(c.expected_action)}`}>{c.expected_action}</span>{" "}
+      <span className={`badge ${c.ok ? "keep" : "filter"}`} data-testid="para-check">{c.ok ? "✓" : "✗"}</span>
+      {c.clarity && c.clarity !== "clear" ? ` (${c.clarity})` : ""}</span> : null;
+  };
 
   const labels = policy?.labels || {};
   const positive = (p: LabelParagraph) => Object.entries(p.scores || {})
@@ -72,7 +89,7 @@ export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expec
         <span className="faint" style={{ fontSize: 12 }}>how the paragraphs give the line&apos;s result</span></div>
       <ol className="whole-paras">
         {all.map((it, k) => it.kind === "gap" ? (
-          <li key={k} className="faint"><span className="mono">–</span> not checked (no keyword or marker): <em>{it.text.slice(0, 80)}{it.text.length > 80 ? "…" : ""}</em></li>
+          <li key={k}><span className="faint"><span className="mono">–</span> not checked (no keyword or marker): <em>{it.text.slice(0, 80)}{it.text.length > 80 ? "…" : ""}</em></span>{checkMark(it.at)}</li>
         ) : (
           <li key={k} className={sel === it.i ? "on" : ""}>
             <button className="linklike" onClick={() => onSel?.(it.i)} title="show this paragraph's flow">{num(it.i)}</button>{" "}
@@ -82,8 +99,12 @@ export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expec
               <span key={k2} className="chip" title={`${labels[k2].decision}, threshold ${labels[k2].threshold ?? 0.8}`}>{k2} {s.toFixed(3)}</span>))}
             {cut(it.p) && unit !== "line" ? <span className="faint" style={{ fontSize: 11.5 }}> · cut</span> : null}
             {dIdx === it.i ? <span className="badge accent" style={{ marginLeft: 4 }} title="the strictest paragraph">decides</span> : null}
+            {checkMark(it.at)}
           </li>))}
       </ol>
+      {checks ? <div style={{ marginTop: 4 }} data-testid="whole-line-paras">Paragraphs as expected:{" "}
+        <span className={`badge ${checks.every((c) => c.ok) ? "keep" : "filter"}`}>{checks.filter((c) => c.ok).length} / {checks.length}</span>
+        <span className="faint" style={{ fontSize: 11.5 }}> · the document is as expected only when the strictest action and every paragraph match</span></div> : null}
       <div style={{ marginTop: 4 }}>Document: {rule}</div>
       <div style={{ marginTop: 4 }} data-testid="whole-line-result">Line result for the expected check: strictest{" "}
         <span className={`badge ${actionClass(strictest)}`}>{strictest}</span>

@@ -520,3 +520,13 @@ The Start-a-run form has **max removed share** and **--drop-if-first-cut**, the 
 (empty = the run's own values; 0 = off). See `cmds\labeling\output_modes.md`. The document page's Whole line says why
 a document was removed (e.g. "75 % of the tokens would be cut, above the limit").
 
+## Paragraph check on the Experiment page (2026-11-30)
+
+For a benchmark document (a line with `expected_paragraphs`: long_docs, mixed_docs; see
+`cmds\labeling\benchmark_corpus.md`), "Run draft and base" also checks every paragraph: the text's row says
+"¶ base 2/3, draft 3/3", each Whole line lists every paragraph (checked or not) with "expected keep ✓ / ✗" (label and
+clarity on hover) and "Paragraphs as expected: 2 / 3", and base / draft ✓ (and fixed / broken) need the strictest
+action **and** every paragraph to match, as in Expected vs result. The paragraphs are the text's blank-line pieces; an
+edited text with another number of paragraphs says "¶ not checked". `GET /api/labels/lab/base` returns
+`expected.expected_paragraphs`.
+

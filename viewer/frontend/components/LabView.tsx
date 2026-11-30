@@ -13,7 +13,7 @@ import type { LabelTryResp, PolicyCheck, PolicyData, PolicyLabelData } from "@/l
 import { Crumbs, ErrorBox, Loading } from "./ui";
 import { actionClass } from "./LabelRunView";
 import { ClarityBadge } from "./ExpectedPanel";
-import { expectedOk, type LineExpected } from "@/lib/expected";
+import { expectedOk, paraChecks, type LineExpected } from "@/lib/expected";
 import { TryTrace } from "./TryTrace";
 import { TextTools } from "./TextTools";
 import { addGateToRunIf, gatesToAt, partialGates } from "@/lib/policyGates";
@@ -667,8 +667,12 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
                 const changed = rd && rb && strictest(rd) !== strictest(rb);
                 const src = (draft.sources || [])[i] || null;
                 const ex = src?.expected || null;
-                const okB = ex && rb ? expectedOk(strictest(rb), ex, rules.data, expProfile) : null;
-                const okD = ex && rd ? expectedOk(strictest(rd), ex, rules.data, expProfile) : null;
+                const pcB = ex && rb ? paraChecks(t, rb.paragraphs || [], ex, rules.data, expProfile) : null;
+                const pcD = ex && rd ? paraChecks(t, rd.paragraphs || [], ex, rules.data, expProfile) : null;
+                // a benchmark document is as expected only when its strictest action and every paragraph match
+                const okB = ex && rb ? expectedOk(strictest(rb), ex, rules.data, expProfile) && (!pcB || pcB.every((c) => c.ok)) : null;
+                const okD = ex && rd ? expectedOk(strictest(rd), ex, rules.data, expProfile) && (!pcD || pcD.every((c) => c.ok)) : null;
+                const nExpParas = ex?.expected_paragraphs?.length || 0;
                 const pi = sel[i] ?? rd?.decided_by ?? 0;
                 return (
                   <div key={i} className="panel" style={{ marginTop: 10 }} data-testid={`lab-text-${i}`}>
@@ -684,6 +688,11 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
                           {ex.acceptable?.length ? <span className="faint"> (also {ex.acceptable.join(", ")})</span> : null}
                           {okB !== null ? <> base <span className={`badge ${okB ? "keep" : "filter"}`}>{okB ? "✓" : "✗"}</span></> : null}
                           {okD !== null ? <> draft <span className={`badge ${okD ? "keep" : "filter"}`}>{okD ? "✓" : "✗"}</span></> : null}
+                          {pcB || pcD ? <span className="faint" style={{ fontSize: 11.5 }} data-testid={`lab-para-score-${i}`}
+                            title="paragraphs as expected (a benchmark document: each paragraph has its own expected action)">
+                            {" "}· ¶ {pcB ? `base ${pcB.filter((c) => c.ok).length}/${pcB.length}` : ""}{pcB && pcD ? ", " : ""}{pcD ? `draft ${pcD.filter((c) => c.ok).length}/${pcD.length}` : ""}</span>
+                            : nExpParas && (rb || rd) ? <span className="faint" style={{ fontSize: 11.5 }} data-testid={`lab-para-score-${i}`}>
+                              {" "}· ¶ not checked: the text no longer has {nExpParas} paragraphs</span> : null}
                           {okB === false && okD ? <span className="badge keep" style={{ marginLeft: 4 }} data-testid={`lab-fixed-${i}`}>fixed</span> : null}
                           {okB && okD === false ? <span className="badge filter" style={{ marginLeft: 4 }} data-testid={`lab-broken-${i}`}>broken</span> : null}
                           {" "}<ClarityBadge c={ex.clarity} reason={ex.clarity_reason} gate={ex.gate_expected} />
@@ -712,10 +721,10 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
                         <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", marginTop: 8 }}>
                           <div><strong>Base</strong>{rb.paragraphs?.[pi] ? <TryTrace res={r!.base!} p={rb.paragraphs[pi]} text={t} row={rb} docAction={rb.action} /> : <div className="faint">–</div>}
                             <WholeLine text={t} row={rb} policy={r!.base!.policy} unit={baseSettings.unit} reviewAs={baseSettings.review_as} sel={pi}
-                              onSel={(k) => setSel((o) => ({ ...o, [i]: k }))} expected={ex ? { action: ex.expected_action, ok: okB } : null} testid={`whole-base-${i}`} /></div>
+                              onSel={(k) => setSel((o) => ({ ...o, [i]: k }))} expected={ex ? { action: ex.expected_action, ok: okB } : null} checks={pcB} testid={`whole-base-${i}`} /></div>
                           <div><strong>Draft</strong><TryTrace res={r!.draft!} p={rd.paragraphs[pi]} text={t} row={rd} docAction={rd.action} />
                             <WholeLine text={t} row={rd} policy={r!.draft!.policy} unit={draft.settings.unit} reviewAs={draft.settings.review_as} sel={pi}
-                              onSel={(k) => setSel((o) => ({ ...o, [i]: k }))} expected={ex ? { action: ex.expected_action, ok: okD } : null} testid={`whole-draft-${i}`} /></div>
+                              onSel={(k) => setSel((o) => ({ ...o, [i]: k }))} expected={ex ? { action: ex.expected_action, ok: okD } : null} checks={pcD} testid={`whole-draft-${i}`} /></div>
                         </div>) : null}
                     </>) : null}
                   </div>);

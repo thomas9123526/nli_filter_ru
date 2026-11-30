@@ -1086,7 +1086,7 @@ def create_app(cfg: ViewerConfig) -> FastAPI:
                 e = labels.expected(d, file).get(int(line))
                 if e and e.get("expected_action"):   # the line's expected result (a test / benchmark corpus)
                     out["expected"] = {k: e[k] for k in ("expected_action", "acceptable", "note", "clarity",
-                                                         "clarity_reason", "gate_expected") if k in e}
+                                                         "clarity_reason", "gate_expected", "expected_paragraphs") if k in e}
                 if text and para is not None:
                     row = None
                     try:
