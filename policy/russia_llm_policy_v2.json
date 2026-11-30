@@ -6,6 +6,7 @@
     "keywords/russia_v3.txt",
     "keywords/ukraine.txt"
   ],
+  "keyword_forms": true,
   "company_names_file": null,
   "rewrite_place_names": true,
   "place_names_file": "policy/place_names_ru.csv",

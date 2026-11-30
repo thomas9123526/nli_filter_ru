@@ -1389,6 +1389,13 @@ def create_app(cfg: ViewerConfig) -> FastAPI:
                     seen.add(k)
                 if dup:
                     out["warnings"] = [f"listed twice: {', '.join(sorted(set(dup))[:10])}"]
+                # what the policy setting "keyword_forms" adds (level-B keywords; a form listed itself is not added)
+                import nli_label
+                _all, form_of = nli_label.with_keyword_forms(entries)
+                by: Dict[str, List[str]] = {}
+                for f_low, base in form_of.items():
+                    by.setdefault(base, []).append(next(x.keyword for x in _all if x.keyword.lower() == f_low))
+                out["forms"] = {"count": len(form_of), "keywords": [[k, v] for k, v in by.items()]}
             except ValueError as exc:
                 errors.append(str(exc))
         elif kind == "exceptions":
@@ -1470,7 +1477,17 @@ def create_app(cfg: ViewerConfig) -> FastAPI:
             want = "place_name_exceptions_file" if kind == "place_names" else "place_names_file"
             if want in used and (project / used[want]).is_file():
                 other["exceptions" if kind == "place_names" else "table"] = (project / used[want]).read_text(encoding="utf-8-sig")
-        return _check_list(kind, body.text, body.sample, other)
+        out = _check_list(kind, body.text, body.sample, other)
+        pol_rel = (body.policy or "").replace("\\", "/")
+        if kind == "keywords" and "forms" in out and re.fullmatch(r"policy/[A-Za-z0-9_.-]+\.json", pol_rel):
+            # is "keyword_forms" on in the policy this page is for?
+            try:
+                pdata = json.loads((project / pol_rel).read_text(encoding="utf-8-sig"))
+                out["forms"]["on"] = bool(pdata.get("keyword_forms", False))
+                out["forms"]["policy"] = pol_rel
+            except (OSError, ValueError):
+                pass
+        return out
 
     @app.post("/api/labels/files/save", tags=["labels"])
     def label_file_save(body: ListFileBody, request: Request):

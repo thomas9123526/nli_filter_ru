@@ -669,8 +669,9 @@ class LabelRuns:
         then = {tuple(p["span"]): p for p in row.get("paragraphs") or []}
         paras = []
         for k, (a, b) in enumerate(nli_label.split_paragraphs(text, pol.min_chars, pol.max_chars)):
-            kws = sorted({matcher.keywords[h.kw] if h.kw is not None else text[h.start:h.end]
-                          for h in open_hits if a <= h.start < b})
+            fo = getattr(matcher, "form_of", {})
+            kws = sorted({(f"{matcher.keywords[h.kw]} (form of {fo[h.kw]})" if h.kw in fo else matcher.keywords[h.kw])
+                          if h.kw is not None else text[h.start:h.end] for h in open_hits if a <= h.start < b})
             excluded = sorted({f"{text[h.start:h.end]} ({h.rule})" for h in hits if h.rule and a <= h.start < b})
             mk = sorted({text[m.start:m.end] for m in marks if a <= m.start < b})
             nk = sorted({text[m.start:m.end] for m in nks if a <= m.start < b})

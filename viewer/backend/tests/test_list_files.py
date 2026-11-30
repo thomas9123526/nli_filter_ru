@@ -101,3 +101,24 @@ def test_stray_spaces_place_names_csv(client):
     text = "from_form,to_form,country,note\n Kiev ,Kyiv,ukraine,\"a, b\"\n"
     sp = client.post("/api/labels/files/check", json={"path": "policy/place_names_ru.csv", "text": text}).json()["spaces"]
     assert sp["count"] == 1 and sp["text"].splitlines()[1] == 'Kiev,Kyiv,ukraine,"a, b"'
+
+
+def test_check_lists_the_generated_forms(client, project):
+    """2026-11-30: the keyword check lists what "keyword_forms" adds (level B only; a listed form is not added) and
+    whether the page's policy has it on."""
+    text = "hryvnia\tB\tcurrency\nCarpathians\nKremlin\tA\tplace\nCrimea\nCrimean\n"
+    on = client.post("/api/labels/files/check", json={"path": "keywords/ukraine.txt", "text": text,
+                                                      "policy": "policy/russia_llm_policy_v2.json"}).json()
+    forms = dict((k, v) for k, v in on["forms"]["keywords"])
+    assert forms["hryvnia"] == ["hryvnias", "hryvnian", "hryvnians"] and forms["Carpathians"] == ["Carpathian"]
+    assert forms["Crimea"] == ["Crimeas", "Crimeans"]          # Crimean is listed itself
+    assert "Kremlin" not in forms                              # level A stays exact
+    assert on["forms"]["on"] is True and on["forms"]["policy"] == "policy/russia_llm_policy_v2.json"
+    import json
+    pol = json.loads((project / "policy" / "russia_llm_policy_v2.json").read_text(encoding="utf-8-sig"))
+    pol["keyword_forms"] = False
+    (project / "policy" / "off.json").write_text(json.dumps(pol), encoding="utf-8")
+    off = client.post("/api/labels/files/check", json={"path": "keywords/ukraine.txt", "text": text, "policy": "policy/off.json"}).json()
+    assert off["forms"]["on"] is False
+    no_pol = client.post("/api/labels/files/check", json={"path": "keywords/ukraine.txt", "text": text}).json()
+    assert "on" not in no_pol["forms"] and no_pol["forms"]["count"] == 6

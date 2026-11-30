@@ -278,6 +278,9 @@ class Policy:
         # words that bring a paragraph to the narrative check even without a Russia keyword (Ukraine, Kyiv, NATO
         # ...): such a paragraph is only removed if a narrative scores at or above its threshold
         self.narrative_keywords: List[str] = list(data.get("narrative_keywords") or [])
+        # keyword_forms: true = every level-B keyword also matches its common English forms (hryvnia -> hryvnias,
+        # Carpathians -> Carpathian, Crimea -> Crimean); level A keywords stay exact. Off when not given.
+        self.keyword_forms = bool(data.get("keyword_forms", False))
         errors: List[str] = []
         if self.narrative_keywords and not self.narrative_opens_gate:
             errors.append("narrative_keywords needs \"narrative_opens_gate\": true")
@@ -418,6 +421,7 @@ class Policy:
     def summary(self) -> Dict[str, Any]:
         return {"path": self.path, "country": self.country, "conflict": self.conflict,
                 "no_subject": self.no_subject, "narrative_opens_gate": self.narrative_opens_gate, "narrative_keywords": len(self.narrative_keywords),
+                "keyword_forms": self.keyword_forms,
                 "paragraphs": {"min_chars": self.min_chars, "max_chars": self.max_chars},
                 "run_if": {str(k): v for k, v in self.run_if.items()}, "markers": len(self.markers),
                 "labels": {k: lab.as_dict() for k, lab in self.labels.items()},
@@ -775,8 +779,10 @@ class Labeller:
                     for k, v in nli_simple.count_terms(text, marks, self.marker_matcher).items():
                         d["counts"][k] = d["counts"].get(k, 0) + v
                 if hits:
+                    fo = getattr(self.matcher, "form_of", {})
                     d["row"]["hits"] = [{"kw": self.matcher.keywords[h.kw] if h.kw is not None else text[h.start:h.end],
-                                         "span": [h.start, h.end], **({"rule": h.rule} if h.rule else {})}
+                                         "span": [h.start, h.end], **({"rule": h.rule} if h.rule else {}),
+                                         **({"form_of": fo[h.kw]} if h.kw in fo else {})}
                                         for h in hits[:50]]
                 if marks:
                     d["row"]["markers"] = sorted({text[m.start:m.end] for m in marks})
@@ -1249,6 +1255,65 @@ def _out_names(files: Sequence[str]) -> List[str]:
     return out
 
 
+_FORM_WORD = re.compile(r"[A-Za-z]+")
+
+
+def keyword_forms(keyword: str) -> List[str]:
+    """Common English forms of a keyword's last word (policy "keyword_forms"): plural <-> singular (-s, -es, -ies) and
+    -n / -ns after a final "a" (Russia -> Russian, Russians). Only plain Latin words of 3+ letters; acronyms (UAH,
+    NATO) and words in other scripts get none. The forms may include a word that never occurs: it simply never hits."""
+    k = keyword.strip()
+    head, sep, last = k.rpartition(" ")
+    if not _FORM_WORD.fullmatch(last) or len(last) < 3 or last.isupper():
+        return []
+    pre = head + sep
+    low = last.lower()
+    out = []
+    plural_s = low.endswith("s") and not re.search(r"(ss|us|is|os)$", low)   # already a plural (Carpathians)
+    if re.search(r"(us|is|os)$", low):
+        pass                                     # Belarus, Paris: no plural
+    elif re.search(r"[^aeiou]y$", low):
+        out.append(last[:-1] + "ies")
+    elif re.search(r"(ss|x|z|ch|sh)$", low):
+        out.append(last + "es")
+    elif not plural_s:
+        out.append(last + "s")
+    if low.endswith("ies") and len(low) > 4:
+        out.append(last[:-3] + "y")
+    elif re.search(r"(ss|x|z|ch|sh)es$", low):
+        out.append(last[:-2])
+    elif low.endswith("s") and not re.search(r"(ss|us|is|os)$", low) and len(low) > 4:
+        out.append(last[:-1])
+    if low.endswith("a"):
+        out += [last + "n", last + "ns"]
+    seen, res = {low}, []
+    for f in out:
+        if f.lower() not in seen:
+            seen.add(f.lower())
+            res.append(pre + f)
+    return res
+
+
+def with_keyword_forms(entries: List[Any]) -> Tuple[List[Any], Dict[str, str]]:
+    """The listed keywords plus the generated forms of every level-B one ({form lower: listed keyword}). A form that is
+    listed itself stays the listed keyword (its own columns win)."""
+    from dataclasses import replace
+    from nli_filter import KeywordEntry
+    listed = {(e.keyword if isinstance(e, KeywordEntry) else str(e)).strip().lower() for e in entries}
+    extra: List[Any] = []
+    form_of: Dict[str, str] = {}
+    for e in entries:
+        if not isinstance(e, KeywordEntry) or e.strict:
+            continue
+        for f in keyword_forms(e.keyword):
+            low = f.lower()
+            if low in listed or low in form_of:
+                continue
+            form_of[low] = e.keyword.strip()
+            extra.append(replace(e, keyword=f))
+    return list(entries) + extra, form_of
+
+
 def build_matchers(policy: Policy):
     from nli_filter import COUNTRIES, IncidentalRules, KeywordMatcher, load_keywords, load_lexicon
     cdef = COUNTRIES.get(policy.country.lower(), {"adj": policy.country, "keywords": [policy.country],
@@ -1261,7 +1326,12 @@ def build_matchers(policy: Policy):
             entries += load_lexicon(kw_file)
     if not entries:
         entries = list(cdef["keywords"])
+    form_of: Dict[str, str] = {}
+    if policy.keyword_forms:
+        entries, form_of = with_keyword_forms(entries)
     matcher = KeywordMatcher(entries, cdef.get("exclude") or [])
+    # index -> the listed keyword, for a generated form (hits name the form they matched, and what it is a form of)
+    matcher.form_of = {i: form_of[k.lower()] for i, k in enumerate(matcher.keywords) if k.lower() in form_of}
     companies: List[str] = []
     if policy.company_names_file:
         cf = policy.company_names_file

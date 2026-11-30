@@ -14,6 +14,8 @@ type FileRow = { path: string; kind: "keywords" | "place_names" | "exceptions"; 
 type FilesResp = { files: FileRow[]; kinds: Record<string, string>; policy: string | null };
 type Check = { ok: boolean; errors: string[]; warnings?: string[]; entries?: number;
   spaces?: { count: number; lines: string[]; text: string };
+  /** what the policy setting "keyword_forms" adds: [listed keyword, its generated forms]; on = set in this page's policy */
+  forms?: { count: number; keywords: [string, string[]][]; on?: boolean; policy?: string };
   preview?: { text: string; changes: { start: number; old: string; new: string }[] } };
 type RawResp = { path: string; kind: FileRow["kind"]; text: string; crlf: boolean; sha: string; check: Check };
 
@@ -183,6 +185,17 @@ export function ListFilesView() {
             <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12.5 }}>{check.spaces.lines.map((e, i) => <li key={i}>{e}</li>)}</ul>
           </div>) : null}
         {check?.warnings?.length ? <ul className="policy-warnings">{check.warnings.map((e, i) => <li key={i}>{e}</li>)}</ul> : null}
+        {check?.forms && check.forms.count ? (
+          <details style={{ marginTop: 6 }} data-testid="list-forms">
+            <summary style={{ fontSize: 13 }}>Generated forms: <strong>{check.forms.count}</strong>{" "}
+              {check.forms.on === true ? <span className="badge keep">on in {check.forms.policy}</span>
+                : check.forms.on === false ? <span className="badge neutral">off in {check.forms.policy} (&quot;keyword_forms&quot;: false)</span> : null}
+              <span className="faint" style={{ fontSize: 12 }}> · each level-B keyword also matches these words (plural / singular, -n after a final a); level A stays exact; a form you list yourself is yours</span></summary>
+            <div style={{ fontSize: 12.5, marginTop: 4, maxHeight: 260, overflow: "auto" }}>
+              {check.forms.keywords.map(([k, fs]) => (
+                <div key={k}><strong>{k}</strong> → {fs.map((f) => <span key={f} className="chip">{f}</span>)}</div>))}
+            </div>
+          </details>) : null}
         {msg ? <div className="faint" style={{ fontSize: 12, marginTop: 6 }} data-testid="list-saved">{msg}</div> : null}
         {err ? <div className="alert error" style={{ marginTop: 6 }}>{err}</div> : null}
       </div>

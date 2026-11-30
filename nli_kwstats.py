@@ -89,9 +89,13 @@ class Terms:
                 self.raw.append((low, "keyword", p.name, e.line))
         self.items: List[Dict[str, Any]] = []
         self.kw_id = []
-        for k in self.matcher.keywords:
+        fo = getattr(self.matcher, "form_of", {})
+        for i, k in enumerate(self.matcher.keywords):
             self.kw_id.append(len(self.items))
-            self.items.append({"term": k, "kind": "keyword", "list": first_file.get(k.lower(), "(built-in)")})
+            base = fo.get(i)
+            self.items.append({"term": k, "kind": "keyword",
+                               "list": first_file.get((base or k).lower(), "(built-in)"),
+                               **({"form_of": base} if base else {})})
         self.marker_id = []
         if self.markers is not None:
             for i, k in enumerate(self.markers.keywords):
