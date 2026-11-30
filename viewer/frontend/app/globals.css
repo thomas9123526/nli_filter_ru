@@ -513,6 +513,27 @@ mark.rewritten { background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .trace-sc > :nth-child(2) { white-space: nowrap; }
 
+/* Expected vs result: the not-as-expected lines by expected x got */
+.eg-matrix-wrap { overflow-x: auto; }
+.eg-matrix { width: auto; border-collapse: collapse; font-size: 13px; }
+.eg-matrix th, .eg-matrix td { padding: 3px 10px; text-align: center; border-bottom: 1px solid var(--border); }
+.eg-matrix tbody th { text-align: left; }
+.eg-matrix td.on { background: var(--panel-2); font-weight: 600; }
+
+/* the other fields of a corpus line, under its text */
+.source-fields { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.sf-table { margin-top: 6px; max-height: 420px; overflow: auto; }
+.sf-table th { width: 1%; white-space: nowrap; vertical-align: top; text-align: left; color: var(--muted); font-weight: 500; }
+.sf-table td { vertical-align: top; }
+.sf-str { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sf-json { margin: 0; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sf-raw { margin-top: 6px; max-height: 420px; padding: 8px; background: var(--panel-2); border-radius: 6px; }
+
+/* Keywords now (document page) */
+.kw-now { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.kw-now tr.kw-new td { background: var(--accent-soft); }
+.kw-now tr.kw-lost td { opacity: .7; }
+
 /* settings (/settings): cards with an icon */
 .settings-group { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }

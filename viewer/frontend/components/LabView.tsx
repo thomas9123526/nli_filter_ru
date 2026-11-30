@@ -87,12 +87,14 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
   const router = useRouter();
   const run = blank ? "" : sp.get("run") || "", file = blank ? "" : sp.get("file") || "", line = blank ? 0 : Number(sp.get("line") || 0);
   const para = blank ? null : sp.get("para"), ds = blank ? "" : sp.get("ds") || "", path = blank ? "" : sp.get("path") || "";
+  const span = blank ? "" : sp.get("span") || "";   // start-end: any paragraph of the line (one the run did not check)
   const member = blank ? "" : sp.get("member") || "";
   const policyQ = sp.get("policy") || "";
   const back = safeBack(sp.get("back"));   // where the page was opened from (kept through Prev / Next)
-  const baseKey = blank ? `blank|${policyQ}` : `${run}|${file}|${line}|${para ?? ""}|${ds}|${path}|${policyQ}`;
+  const baseKey = blank ? `blank|${policyQ}` : `${run}|${file}|${line}|${para ?? (span ? `s${span}` : "")}|${ds}|${path}|${policyQ}`;
   const base = useApi(`labbase:${baseKey}`, (s) => getJSON<Base>("/api/labels/lab/base",
-    { run: run || undefined, file: file || undefined, line: line || undefined, para: para ?? undefined, policy: policyQ || undefined }, s));
+    { run: run || undefined, file: file || undefined, line: line || undefined, para: para ?? undefined, span: span || undefined,
+      policy: policyQ || undefined }, s));
   const corpus = useApi(ds && path && line ? `labcorpus:${ds}:${path}:${line}` : null,
     (s) => api.corpusLines(ds, { path, member: member || undefined, start: line, count: 1 }, s));
   const b = base.data;
@@ -231,14 +233,17 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
     catch (e) { setDraftsErr((e as Error).message); }
   };
   // ---- Prev / Next through the run's lines; the draft goes along (only the text changes)
-  const [crit, setCrit] = useState<string[]>(["all"]);
+  // ?crit= (from a filtered run page, e.g. eg:keep:remove = expected keep, got remove) wins over the remembered choice
+  const urlCrit = blank ? "" : sp.get("crit") || "";
+  const [crit, setCrit] = useState<string[]>(urlCrit ? urlCrit.split(",") : ["all"]);
   const [autoRun, setAutoRun] = useState(false);
   useEffect(() => {
     try {
       const c = JSON.parse(localStorage.getItem(NAV_CRIT_KEY) || "null");
-      if (Array.isArray(c) && c.length) setCrit(c);
+      if (!urlCrit && Array.isArray(c) && c.length) setCrit(c);
       setAutoRun(localStorage.getItem(NAV_RUN_KEY) === "1");
     } catch { /* private mode */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const setCritKeep = (c: string[]) => { setCrit(c); try { localStorage.setItem(NAV_CRIT_KEY, JSON.stringify(c)); } catch { /* private mode */ } };
   const toggleCrit = (c: string) => {
@@ -273,7 +278,8 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
       setResults([]);
       setSel({});
       pendingRun.current = autoRun && !!text;
-      router.push(href("/label/lab", { run, file: r.target.file, line: r.target.line, back: back || undefined }));
+      router.push(href("/label/lab", { run, file: r.target.file, line: r.target.line, back: back || undefined,
+        crit: urlCrit ? crit.join(",") : undefined }));
     } catch (e) { setNavMsg((e as Error).message); }
     finally { setNavBusy(false); }
   };
@@ -446,7 +452,12 @@ export function LabView({ blank = false }: { blank?: boolean } = {}) {
           const hasExp = !!nav.data?.has_expected;
           const options: [string, string, boolean][] = [["all", "every line", true], ["remove", "remove", true], ["review", "review", true],
             ["keep", "keep", true], ...profiles.map((pr) => [`wrong:${pr}`, `not as expected (${pr})`, hasExp] as [string, string, boolean]),
-            ...(nav.data?.clarities || []).map((c) => [`clarity:${c}`, c, true] as [string, string, boolean])];
+            ...(nav.data?.clarities || []).map((c) => [`clarity:${c}`, c, true] as [string, string, boolean]),
+            // an Expected / Got filter brought from the run page (eg:<expected>:<got>)
+            ...crit.filter((c) => c.startsWith("eg:")).map((c) => {
+              const [e, g] = c.slice(3).split(":");
+              return [c, `expected ${e || "any"} → got ${g || "any"}`, hasExp] as [string, string, boolean];
+            })];
           const onlyAll = crit.length === 1 && crit[0] === "all";
           return (
             <div className="panel lab-nav" data-testid="lab-nav">

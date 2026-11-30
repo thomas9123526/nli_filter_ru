@@ -1065,9 +1065,11 @@ def create_app(cfg: ViewerConfig) -> FastAPI:
     # ---- the Experiment page (/label/lab): a draft of the whole policy, saved only on an explicit confirm ----------
     @app.get("/api/labels/lab/base", tags=["labels"])
     def lab_base(run: Optional[str] = None, file: Optional[str] = None, line: Optional[int] = None,
-                 para: Optional[int] = None, policy: Optional[str] = None):
-        """Where an experiment starts: the text of a run's line (and the paragraph asked for), the policy that run
-        recorded (policy_data; else its policy file, else the Russia-side policy) and the run's settings."""
+                 para: Optional[int] = None, policy: Optional[str] = None, span: Optional[str] = None):
+        """Where an experiment starts: the text of a run's line (and the paragraph asked for: para = the run's checked
+        paragraph number, or span = "start-end" for any piece of the text, e.g. a paragraph the run did not check),
+        the policy that run recorded (policy_data; else its policy file, else the Russia-side policy) and the run's
+        settings."""
         out: Dict[str, Any] = {"text": None, "paragraph": None, "problem": None, "settings": {}}
         pol_path = policy
         if run:
@@ -1098,6 +1100,26 @@ def create_app(cfg: ViewerConfig) -> FastAPI:
                     if 0 <= para < len(paras):
                         a, b = paras[para]["span"]
                         out["paragraph"] = text[a:b]
+                if text and span:
+                    m_ = re.fullmatch(r"(\d+)-(\d+)", span.strip())
+                    if not m_ or not 0 <= int(m_.group(1)) < int(m_.group(2)) <= len(text):
+                        raise HTTPException(400, f"span must be start-end inside the text (0-{len(text)})")
+                    out["paragraph"] = text[int(m_.group(1)):int(m_.group(2))]
+                    a, b = int(m_.group(1)), int(m_.group(2))
+                # one paragraph of a benchmark document: its own expected action instead of the document's
+                xps = (out.get("expected") or {}).get("expected_paragraphs")
+                if out.get("paragraph") is not None and xps:
+                    import nli_label
+                    pc = ((s.get("policy") or {}).get("paragraphs") or {})
+                    spans = nli_label.split_paragraphs(text, int(pc.get("min_chars", 200)), int(pc.get("max_chars", 2000)))
+                    k = next((i for i, (s0, s1) in enumerate(spans) if (s0, s1) == (a, b)), None)
+                    if k is not None and len(spans) == len(xps):
+                        x = xps[k]
+                        out["expected"] = {"expected_action": x.get("expected_action"),
+                                           **{f: x[f] for f in ("acceptable", "clarity", "clarity_reason") if x.get(f) is not None},
+                                           "note": f"paragraph {k + 1} of the document" + (f" ({x['label']})" if x.get("label") else "")}
+                    else:
+                        out.pop("expected", None)   # a piece that is not one of the document's paragraphs
         rel = (pol_path or "policy/russia_llm_policy_v2.json").replace("\\", "/")
         m = re.search(r"policy/[A-Za-z0-9_.-]+\.json$", rel)
         rel = m.group(0) if m else "policy/russia_llm_policy_v2.json"
@@ -1699,11 +1721,25 @@ def create_app(cfg: ViewerConfig) -> FastAPI:
     def label_docs(name: str, file: str, action: Optional[str] = None, label: Optional[str] = None,
                    para_action: Optional[str] = None, gated: bool = True,
                    offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
-                   expect: Optional[str] = None, profile: Optional[str] = None, clarity: Optional[str] = None):
+                   expect: Optional[str] = None, profile: Optional[str] = None, clarity: Optional[str] = None,
+                   exp_is: Optional[str] = None, got_is: Optional[str] = None):
         """Documents of one file of a run, filtered by document action, label or paragraph action; for a test corpus
         with expected results, each row has "expect" (expected vs got) and expect=wrong / right filters them;
-        clarity=clear / hard / ambiguous keeps the lines with that benchmark tag."""
-        return labels.docs(name, file, action, label, para_action, gated, offset, limit, expect, profile, clarity)
+        clarity=clear / hard / ambiguous keeps the lines with that benchmark tag; exp_is / got_is keep the lines
+        expected / got that action ("pairs": the file's counts per expected -> got)."""
+        return labels.docs(name, file, action, label, para_action, gated, offset, limit, expect, profile, clarity,
+                           exp_is or None, got_is or None)
+
+    @app.get("/api/labels/{name}/keywords-now", tags=["labels"])
+    def label_keywords_now(name: str, file: str, line: int):
+        """The line scanned again with today's keyword files (no model): per paragraph, checked by the run / would be
+        checked now, with the keywords, markers and rule exclusions; "new" / "lost" = the paragraphs that changed."""
+        try:
+            return labels.keywords_now(name, file, line)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
     @app.get("/api/labels/{name}/nav", tags=["labels"])
     def label_nav(name: str, file: str, line: int = Query(..., ge=1), crit: str = "all", dir: str = "none"):

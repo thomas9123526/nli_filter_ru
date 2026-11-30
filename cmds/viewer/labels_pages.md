@@ -530,3 +530,47 @@ action **and** every paragraph to match, as in Expected vs result. The paragraph
 edited text with another number of paragraphs says "¶ not checked". `GET /api/labels/lab/base` returns
 `expected.expected_paragraphs`.
 
+## Filtering by Expected and Got (2026-11-30)
+
+On the run page (`/label/run/?run=…`) of a corpus with expected results:
+- **Expected vs result**: above the not-as-expected list, a small **Expected × Got** table (rows: the expected action,
+  columns: what the run got, cells: how many lines; "all" = the row's total). A click on a number lists only those
+  lines; a second click clears it. Next to it the **Expected** and **Got** dropdowns (with counts) and "showing N of
+  M"; a click on an Expected or Got badge in the list sets that filter too. Kept in the URL (`wexp=`, `wgot=`).
+- **The line table** below: **expected** and **got** dropdowns next to "✗ not as expected", counted over the file
+  (`exp_is=`, `got_is=` in the URL; API `GET /api/labels/{run}/docs?exp_is=&got_is=`, which also returns `pairs`, the
+  file's lines per expected → got).
+- **Experiment links** from a filtered list or table carry the filter (`crit=eg:<expected>:<got>`, an empty part =
+  any): Prev / Next then stop only at such lines ("expected keep → got remove" is ticked under "Next / Prev stop at"),
+  and the filter goes along with each step. Without `crit=` the page keeps the choice remembered in this browser.
+
+"Got" is the action the expected check compares: the line's strictest paragraph action (for a test document with
+`expected_doc_action`, its document action).
+
+## Other fields under the text (2026-11-30)
+
+Under a line's text - the run page's ▸ row, the document page, a simple run's line - **Other fields** lists every
+field of the line in the corpus except the text (`id`, `expected_action`, `clarity`, `clarity_reason`, `note`,
+`expected_paragraphs`, `title`, ...), in the line's order: strings as text, numbers / true / false as values, short
+lists as chips, longer lists and objects as indented JSON (scrolling). **JSON** shows them as one JSON object. ▾ / ▸
+folds the window (remembered in this browser). API: `source_fields` and `text_field` in `/api/labels/{run}/doc` and
+the simple line.
+
+## After the keyword lists change: Keywords now, any paragraph, run the file again (2026-11-30)
+
+A run checks only the paragraphs with a keyword (or marker) **as the lists were then**; the document page shows that
+run. Three ways to see a newer list:
+- **Keywords now** (document page, under the text): scans the line again with today's keyword files (no model,
+  instant): per paragraph the run's action or "not checked", "would be checked" now, the keywords / markers it hits
+  (and rule exclusions), "would now also check ¶2"; every row has **Experiment**. API:
+  `GET /api/labels/{run}/keywords-now?file=&line=`. A keyword matches whole words: `hryvnia` does not find
+  "hryvnias".
+- **Any paragraph on the Experiment page**: "not checked" paragraphs in the Whole line step have **Experiment**
+  (`/label/lab/?…&span=start-end`); the Flow panel has **Experiment ¶N** and **Experiment (whole line)**. Run draft
+  and base reads the keyword files as they are now. A paragraph of a benchmark document gets its own expected action
+  ("paragraph 2 of the document (ua_celebrities)").
+- **Run this file again** (run page toolbar; also in Keywords now when paragraphs are new): opens Start a run on
+  `/label/` filled in with the file, the run's policy and options (`--write-clean`, review-as, max removed share …),
+  output `dataset\<run>_<file>_again`, without `--overwrite`. Redecide cannot do this (it reuses stored scores;
+  newly checked paragraphs have none).
+

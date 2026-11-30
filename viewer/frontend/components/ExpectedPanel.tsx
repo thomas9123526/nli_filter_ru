@@ -2,19 +2,35 @@
 // "Expected vs result" of a run (detail or simple mode): n / ok under a profile of labels/expected_rules.json (strict,
 // quick ...), and the lines that do not match. The profile switch changes the counts at once.
 import Link from "next/link";
+import { useState } from "react";
 import { api, useApi } from "@/lib/api";
 import { href } from "@/lib/format";
 import { ErrorBox } from "./ui";
 import { actionClass } from "./LabelRunView";
 import { LabLink } from "./LabLink";
 
-export function ExpectedPanel({ run, profile, setProfile, onFile, onOpen }: {
+/** Filters on Expected and Got ("" = any). */
+export type EgFilter = { exp: string; got: string };
+/** The Experiment page's Prev / Next criterion for an Expected / Got filter (none when both are "any"). */
+export const egCrit = (f: EgFilter) => (f.exp || f.got ? `eg:${f.exp}:${f.got}` : undefined);
+
+function tally(xs: string[]): [string, number][] {
+  const m = new Map<string, number>();
+  xs.forEach((x) => m.set(x, (m.get(x) || 0) + 1));
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+export function ExpectedPanel({ run, profile, setProfile, onFile, onOpen, filter, setFilter }: {
   run: string; profile: string; setProfile: (p: string) => void;
   onFile: (file: string, line?: number) => void;
   /** simple runs: open the line on this page; detail runs: undefined = link to the document page */
   onOpen?: (file: string, line: number) => void;
+  /** the Expected / Got filter of the not-as-expected list (kept in the page URL); without it, kept in this panel */
+  filter?: EgFilter; setFilter?: (f: EgFilter) => void;
 }) {
   const exp = useApi(`labelexp:${run}:${profile}`, (s) => api.labelExpected(run, s, profile || undefined));
+  const [own, setOwn] = useState<EgFilter>({ exp: "", got: "" });
+  const fl = filter ?? own, setFl = setFilter ?? setOwn;
   const ex = exp.data?.expected;
   if (exp.error) return <ErrorBox error={exp.error} onRetry={exp.reload} />;
   if (!ex) return null;
@@ -41,24 +57,63 @@ export function ExpectedPanel({ run, profile, setProfile, onFile, onOpen }: {
       {ex.rules_problem ? <div className="alert">{ex.rules_problem}</div> : null}
       {ex.problem ? <div className="alert">{ex.problem}</div> : null}
       {ex.note ? <div className="panel-body faint" style={{ fontSize: 12 }}>{ex.note}</div> : null}
-      {ex.wrong.length ? (
+      {ex.wrong.length ? (() => {
+        const expVals = tally(ex.wrong.map((w) => w.expected));
+        const gotVals = tally(ex.wrong.filter((w) => !fl.exp || w.expected === fl.exp).map((w) => w.got));
+        const allGot = tally(ex.wrong.map((w) => w.got)).map(([g]) => g);
+        const cell = (e: string, g: string) => ex.wrong.filter((w) => w.expected === e && w.got === g).length;
+        const shown = ex.wrong.filter((w) => (!fl.exp || w.expected === fl.exp) && (!fl.got || w.got === fl.got));
+        const pick = (e: string, g: string) => setFl(fl.exp === e && fl.got === g ? { exp: "", got: "" } : { exp: e, got: g });
+        return (<>
+        <div className="panel-body" style={{ paddingTop: 0 }}>
+          <div className="eg-matrix-wrap"><table className="eg-matrix" data-testid="eg-matrix"
+            title="the lines not as expected, by expected (rows) and got (columns); click a number to list only those">
+            <thead><tr><th className="faint">expected ↓ · got →</th>{allGot.map((g) => <th key={g}><span className={`badge ${actionClass(g)}`}>{g}</span></th>)}<th className="faint">all</th></tr></thead>
+            <tbody>{expVals.map(([e, n]) => (
+              <tr key={e}><th><span className={`badge ${actionClass(e)}`}>{e}</span></th>
+                {allGot.map((g) => {
+                  const c = cell(e, g);
+                  return <td key={g} className={fl.exp === e && fl.got === g ? "on" : ""}>{c ? (
+                    <button className="linklike" data-testid={`eg-cell-${e}-${g}`} onClick={() => pick(e, g)}
+                      title={`expected ${e}, got ${g}: ${c} line${c > 1 ? "s" : ""}`}>{c}</button>) : <span className="faint">·</span>}</td>;
+                })}
+                <td className={fl.exp === e && !fl.got ? "on" : ""}><button className="linklike" onClick={() => pick(e, "")}>{n}</button></td></tr>))}</tbody>
+          </table></div>
+          <div className="row" style={{ flexWrap: "wrap", marginTop: 6, fontSize: 13 }} data-testid="eg-filter">
+            <label>Expected&nbsp;<select value={fl.exp} onChange={(e) => setFl({ exp: e.target.value, got: fl.got })} data-testid="eg-exp">
+              <option value="">any ({ex.wrong.length})</option>
+              {expVals.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
+              {fl.exp && !expVals.some(([v]) => v === fl.exp) ? <option value={fl.exp}>{fl.exp} (0)</option> : null}</select></label>
+            <label>Got&nbsp;<select value={fl.got} onChange={(e) => setFl({ exp: fl.exp, got: e.target.value })} data-testid="eg-got">
+              <option value="">any</option>
+              {gotVals.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
+              {fl.got && !gotVals.some(([v]) => v === fl.got) ? <option value={fl.got}>{fl.got} (0)</option> : null}</select></label>
+            <span className="faint" data-testid="eg-shown">showing {shown.length} of {ex.wrong.length}</span>
+            {fl.exp || fl.got ? <button className="btn small ghost" onClick={() => setFl({ exp: "", got: "" })} data-testid="eg-clear">clear</button> : null}
+          </div>
+        </div>
         <div className="table-wrap" style={{ maxHeight: 420, overflow: "auto" }}><table data-testid="expected-wrong">
           <thead><tr><th>File</th><th>Line</th><th>Expected</th><th>Got</th>{ex.by_clarity ? <th>Clarity</th> : null}<th>Note</th><th></th></tr></thead>
-          <tbody>{ex.wrong.map((w) => (
+          <tbody>{shown.map((w) => (
             <tr key={`${w.file}:${w.line}`}>
               <td><button className="linklike" data-testid="expected-file" title="show this line in the table below (this file, the lines not as expected)"
                 onClick={() => (onOpen ? onOpen(w.file, w.line) : onFile(w.file, w.line))}>{w.file}</button></td>
               <td>{onOpen ? <button className="linklike" data-testid="expected-open" onClick={() => onOpen(w.file, w.line)}>{w.line}</button>
                 : <Link href={href("/label/doc", { run, file: w.file, line: w.line })}>{w.line}</Link>}</td>
-              <td><span className={`badge ${actionClass(w.expected)}`}>{w.expected}</span>{w.acceptable.length ? <span className="faint"> (also {w.acceptable.join(", ")})</span> : null}</td>
-              <td><span className={`badge ${actionClass(w.got)}`}>{w.got}</span>{w.no_row ? <span className="faint"> (no row)</span> : null}
+              <td><button className="linklike" title={`only the lines expected ${w.expected}`} data-testid="eg-row-exp"
+                onClick={() => setFl({ exp: fl.exp === w.expected ? "" : w.expected, got: fl.got })}><span className={`badge ${actionClass(w.expected)}`}>{w.expected}</span></button>
+                {w.acceptable.length ? <span className="faint"> (also {w.acceptable.join(", ")})</span> : null}</td>
+              <td><button className="linklike" title={`only the lines that got ${w.got}`} data-testid="eg-row-got"
+                onClick={() => setFl({ exp: fl.exp, got: fl.got === w.got ? "" : w.got })}><span className={`badge ${actionClass(w.got)}`}>{w.got}</span></button>
+                {w.no_row ? <span className="faint"> (no row)</span> : null}
                 {w.paragraphs_wrong ? <span className="faint"> · {w.paragraphs_wrong} paragraph{w.paragraphs_wrong > 1 ? "s" : ""} not as expected</span> : null}</td>
               {ex.by_clarity ? <td><ClarityBadge c={w.clarity} reason={w.clarity_reason} gate={w.gate_expected} /></td> : null}
               <td className="faint" style={{ fontSize: 12 }}>{w.note}</td>
               <td><LabLink className="btn small" testid="expected-lab" title="open this line on the Experiment page"
-                params={{ run, file: w.file, line: w.line }} line={w.line}>Experiment</LabLink></td>
+                params={{ run, file: w.file, line: w.line, crit: egCrit(fl) }} line={w.line}>Experiment</LabLink></td>
             </tr>))}</tbody>
-        </table></div>) : ex.n ? <div className="panel-body faint">Every line matches its expected result.</div> : null}
+        </table></div></>);
+      })() : ex.n ? <div className="panel-body faint">Every line matches its expected result.</div> : null}
     </div>);
 }
 

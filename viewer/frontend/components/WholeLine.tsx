@@ -20,13 +20,15 @@ export function decidingParagraph(paras: LabelParagraph[]): number | null {
   return best;
 }
 
-export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expected, checks, testid }: {
+export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expected, checks, onTry, testid }: {
   text: string; row: Row; policy: FlowPolicyData | null; unit?: string; reviewAs?: string;
   sel?: number; onSel?: (i: number) => void;
   /** the line's expected action and whether the strictest action matches it (null = no expected result) */
   expected?: { action: string; ok: boolean | null } | null;
   /** a benchmark document: every paragraph's expected vs got, in text order (see lib/expected.ts paraChecks) */
   checks?: ParaCheck[] | null;
+  /** the document page: open a paragraph the run did not check on the Experiment page (its [start, end)) */
+  onTry?: (span: [number, number]) => void;
   testid?: string;
 }) {
   const paras = (row.paragraphs || []).slice().sort((a, b) => a.span[0] - b.span[0]);
@@ -89,7 +91,9 @@ export function WholeLine({ text, row, policy, unit, reviewAs, sel, onSel, expec
         <span className="faint" style={{ fontSize: 12 }}>how the paragraphs give the line&apos;s result</span></div>
       <ol className="whole-paras">
         {all.map((it, k) => it.kind === "gap" ? (
-          <li key={k}><span className="faint"><span className="mono">–</span> not checked (no keyword or marker): <em>{it.text.slice(0, 80)}{it.text.length > 80 ? "…" : ""}</em></span>{checkMark(it.at)}</li>
+          <li key={k}><span className="faint"><span className="mono">–</span> not checked (no keyword or marker): <em>{it.text.slice(0, 80)}{it.text.length > 80 ? "…" : ""}</em></span>{checkMark(it.at)}
+            {onTry ? <button className="btn small ghost" style={{ marginLeft: 6 }} data-testid="whole-try-gap" onClick={() => onTry([it.at, it.at + it.text.length])}
+              title="open this paragraph on the Experiment page (the keyword files as they are now decide whether it is checked)">Experiment</button> : null}</li>
         ) : (
           <li key={k} className={sel === it.i ? "on" : ""}>
             <button className="linklike" onClick={() => onSel?.(it.i)} title="show this paragraph's flow">{num(it.i)}</button>{" "}

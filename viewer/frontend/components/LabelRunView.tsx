@@ -11,8 +11,9 @@ import { ProgressBadge } from "./LabelsView";
 import { RunTools } from "./RunTools";
 import { LineText } from "./LineText";
 import { SimpleRunView } from "./SimpleRunView";
-import { ClarityBadge, ExpectBadge, ExpectedPanel } from "./ExpectedPanel";
+import { ClarityBadge, ExpectBadge, ExpectedPanel, egCrit } from "./ExpectedPanel";
 import { LabLink } from "./LabLink";
+import { rerunHref } from "./KeywordsNow";
 
 const DOC_ACTIONS = ["untouched", "pass", "kept", "review", "edited", "removed", "error"];
 const PARA_ACTIONS = ["remove", "review", "keep", "pass"];
@@ -25,7 +26,8 @@ export function LabelRunView() {
   const run = sp.get("run") || "";
   const res = useApi(run ? `labelrun:${run}` : null, (s) => api.labelRun(run, s));
   // the view is kept in the URL (file, filters, page, opened rows, expected profile): Back and copied links show it again
-  const [u, setU] = useUrlState({ file: "", action: "", label: "", para_action: "", expect: "", offset: "0", open: "", profile: "", clarity: "" });
+  const [u, setU] = useUrlState({ file: "", action: "", label: "", para_action: "", expect: "", offset: "0", open: "", profile: "", clarity: "",
+    wexp: "", wgot: "", exp_is: "", got_is: "" });
   const file = u.file, action = u.action, label = u.label, paraAction = u.para_action, expect = u.expect, profile = u.profile,
     clarity = u.clarity;
   const offset = parseInt(u.offset, 10) || 0;
@@ -47,8 +49,10 @@ export function LabelRunView() {
   });
   const f = file || res.data?.files[0]?.name || "";
   const simple = res.data?.summary.settings?.output_mode === "simple";  // simple mode: its own page
-  const docs = useApi(run && f && res.data && !simple ? `labeldocs:${run}:${f}:${action}:${label}:${paraAction}:${offset}:${expect}:${profile}:${clarity}` : null,
-    (s) => api.labelDocs(run, { file: f, action, label, para_action: paraAction, offset, limit: PAGE, ...(expect ? { expect } : {}), ...(clarity ? { clarity } : {}), profile }, s));
+  const expIs = u.exp_is, gotIs = u.got_is;
+  const docs = useApi(run && f && res.data && !simple ? `labeldocs:${run}:${f}:${action}:${label}:${paraAction}:${offset}:${expect}:${profile}:${clarity}:${expIs}:${gotIs}` : null,
+    (s) => api.labelDocs(run, { file: f, action, label, para_action: paraAction, offset, limit: PAGE, ...(expect ? { expect } : {}), ...(clarity ? { clarity } : {}),
+      ...(expIs ? { exp_is: expIs } : {}), ...(gotIs ? { got_is: gotIs } : {}), profile }, s));
   useEffect(() => {  // ?expand=1: every row's text open
     if (sp.get("expand") === "1" && docs.data) setU({ expand: undefined, open: formatSet(new Set(docs.data.rows.map((r) => r.line))) } as never);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,11 +103,12 @@ export function LabelRunView() {
           {" "}{num(d.summary.redecide.missing)} missing (treated as No){d.summary.redecide.changed?.length ? `; reworded: ${d.summary.redecide.changed.join(", ")}` : ""}.</div>
       ) : null}
       {d ? <ExpectedPanel run={run} profile={profile} setProfile={(p) => setU({ profile: p })}
+        filter={{ exp: u.wexp, got: u.wgot }} setFilter={(x) => setU({ wexp: x.exp, wgot: x.got })}
         onFile={(x, ln) => {
           if (!ln) return setU({ file: x, expect: "", offset: "0", open: "" });
           // jump: this file's lines not as expected (so the line is on the first page), the line opened, then scrolled to
           jumpTo.current = ln;
-          setU({ file: x, expect: "wrong", action: "", label: "", para_action: "", offset: "0", open: String(ln) });
+          setU({ file: x, expect: "wrong", action: "", label: "", para_action: "", exp_is: "", got_is: "", offset: "0", open: String(ln) });
         }} /> : null}
       {st ? (
         <>
@@ -167,6 +172,13 @@ export function LabelRunView() {
                 {d.files.map((x) => <option key={x.name} value={x.name}>{x.name} ({num(x.lines)})</option>)}
               </select>
             ) : <strong>{f}</strong>}
+            {(() => {
+              const fi = d.files.find((x) => x.name === f);
+              const h = rerunHref(run, f, { input: fi?.input, policy: d.summary.policy?.path, clean: /--write-clean/.test(d.summary.command || ""),
+                settings: d.summary.settings });
+              return h ? <a className="btn small ghost" href={h} data-testid="rerun-file"
+                title="label this file again (e.g. after the keyword lists changed): Start a run on /label/, filled in with this file, the run's policy and options, into a new folder">Run this file again →</a> : null;
+            })()}
             <span className="seg">
               <button className={action === "" ? "on" : ""} onClick={() => { setAction(""); reset(); }}>all</button>
               {DOC_ACTIONS.filter((a) => a !== "untouched" && (docs.data?.counts[a] || st?.docs[a])).map((a) => (
@@ -191,6 +203,25 @@ export function LabelRunView() {
                   <button key={k} className={clarity === k ? "on" : ""} data-testid={`clarity-${k}`}
                     onClick={() => { setU({ clarity: k, offset: "0", open: "" }); reset(); }}>{k} {(docs.data?.clarities || {})[k] ?? ""}</button>))}
               </span>) : null}
+            {docs.data?.pairs || expIs || gotIs ? (() => {
+              const ps = docs.data?.pairs || [];
+              const sum = (xs: typeof ps) => { const m = new Map<string, number>(); xs.forEach((x) => m.set(x.expected, (m.get(x.expected) || 0) + x.n)); return [...m.entries()]; };
+              const sumG = (xs: typeof ps) => { const m = new Map<string, number>(); xs.forEach((x) => m.set(x.got, (m.get(x.got) || 0) + x.n)); return [...m.entries()]; };
+              const ev = sum(ps).sort((a, b) => b[1] - a[1]);
+              const gv = sumG(ps.filter((x) => !expIs || x.expected === expIs)).sort((a, b) => b[1] - a[1]);
+              return (
+                <span className="row" style={{ gap: 6, fontSize: 13 }} data-testid="table-eg" title="the expected action and what the run got (the action the expected check compares)">
+                  <label className="faint">expected&nbsp;<select value={expIs} data-testid="table-exp"
+                    onChange={(e) => setU({ exp_is: e.target.value, offset: "0", open: "" })}>
+                    <option value="">any</option>{ev.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
+                    {expIs && !ev.some(([v]) => v === expIs) ? <option value={expIs}>{expIs}</option> : null}</select></label>
+                  <label className="faint">got&nbsp;<select value={gotIs} data-testid="table-got"
+                    onChange={(e) => setU({ got_is: e.target.value, offset: "0", open: "" })}>
+                    <option value="">any</option>{gv.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
+                    {gotIs && !gv.some(([v]) => v === gotIs) ? <option value={gotIs}>{gotIs}</option> : null}</select></label>
+                  {expIs || gotIs ? <button className="linklike" onClick={() => setU({ exp_is: "", got_is: "", offset: "0", open: "" })}>×</button> : null}
+                </span>);
+            })() : null}
             {docs.data?.expected ? <span className="faint" style={{ fontSize: 12 }}>{docs.data.expected.ok} / {docs.data.expected.n} in this file</span> : null}
           </div>
           <ErrorBox error={docs.error} onRetry={docs.reload} />
@@ -217,7 +248,7 @@ export function LabelRunView() {
                     <td className="faint">{r.keywords.join(", ")}</td>
                     <td className="right">{r.tokens_removed ? `${num(r.tokens_removed)} / ${num(r.tokens)}` : "–"}</td>
                     <td className="right"><LabLink className="btn small" testid="row-lab" title="open this line on the Experiment page (change any setting, compare with the run's policy)"
-                      params={{ run, file: f, line: r.line }} line={r.line}>Experiment</LabLink></td>
+                      params={{ run, file: f, line: r.line, crit: egCrit({ exp: expIs, got: gotIs }) }} line={r.line}>Experiment</LabLink></td>
                   </tr>
                   {openLines.has(r.line) ? <tr className="line-text-row"><td colSpan={docs.data!.expected ? 9 : 8}><LineText run={run} file={f} line={r.line} /></td></tr> : null}
                   </Fragment>))}</tbody>

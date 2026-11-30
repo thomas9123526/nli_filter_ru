@@ -16,6 +16,7 @@ import { ExpectBadge, ExpectedPanel } from "./ExpectedPanel";
 import { TextTools } from "./TextTools";
 import { useRestoreScroll, useUrlState } from "@/lib/urlState";
 import { LabLink } from "./LabLink";
+import { SourceFields } from "./SourceFields";
 
 const PAGE = 50;
 const DOC_ACTIONS = ["untouched", "pass", "kept", "review", "edited", "removed", "error"];
@@ -79,6 +80,7 @@ function LinePanel({ run, file, line, profile, onClose }: { run: string; file: s
         {d.row ? <div className="mono" style={{ fontSize: 12, margin: "6px 0" }}>{JSON.stringify(d.row)}</div> : null}
         {d.problem ? <div className="alert">{d.problem}</div> : null}
         {d.text ? <Marked text={d.text} hits={d.hits} /> : null}
+        <SourceFields fields={d.source_fields} textField={d.text_field} />
         {d.evidence?.paragraphs?.length ? (
           <div style={{ marginTop: 10 }} data-testid="simple-evidence">
             <strong>Evidence</strong> <span className="faint" style={{ fontSize: 12 }}>stored by the run: every checked paragraph</span>

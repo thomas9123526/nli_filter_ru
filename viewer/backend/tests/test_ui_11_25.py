@@ -649,3 +649,86 @@ def test_whole_line_on_the_document_page(srv, tmp_path):
     page = dom(srv + "/label/doc/?run=o_detail&file=b_test&line=1", tmp_path)
     assert 'data-testid="whole-line"' in page and 'data-testid="whole-line-result"' in page
     assert "Line result for the expected check" in page and "decides" in page
+
+
+def test_expected_got_filters_api(srv):
+    """Expected / Got filters (2026-11-30): /docs exp_is / got_is and the per-pair counts; Prev / Next eg:<exp>:<got>.
+    o_detail: expected remove, keep, keep, flag; got remove, keep, untouched, remove."""
+    import urllib.request
+    from urllib.parse import urlencode
+
+    def get(path, **q):
+        return json.loads(urllib.request.urlopen(srv + path + "?" + urlencode(q)).read())
+    d = get("/api/labels/o_detail/docs", file="b_test", profile="strict")
+    pairs = {(p["expected"], p["got"]): (p["n"], p["ok"]) for p in d["pairs"]}
+    assert pairs == {("remove", "remove"): (1, 1), ("keep", "keep"): (1, 1), ("keep", "untouched"): (1, 0),
+                     ("flag", "remove"): (1, 1)}
+    assert [r["line"] for r in get("/api/labels/o_detail/docs", file="b_test", exp_is="keep")["rows"]] == [2, 3]
+    assert [r["line"] for r in get("/api/labels/o_detail/docs", file="b_test", got_is="remove")["rows"]] == [1, 4]
+    assert [r["line"] for r in get("/api/labels/o_detail/docs", file="b_test", exp_is="keep", got_is="untouched")["rows"]] == [3]
+    assert get("/api/labels/o_detail/docs", file="b_test", exp_is="review")["rows"] == []
+    # Prev / Next: expected keep (any got), expected any -> got remove
+    assert get("/api/labels/o_detail/nav", file="b_test", line=1, dir="next", crit="eg:keep:")["target"]["line"] == 2
+    r = get("/api/labels/o_detail/nav", file="b_test", line=2, dir="next", crit="eg:keep:untouched")
+    assert r["target"]["line"] == 3 and r["pos"]["matches_total"] == 1
+    assert get("/api/labels/o_detail/nav", file="b_test", line=1, dir="next", crit="eg::remove")["target"]["line"] == 4
+
+
+def test_expected_got_filters_on_the_page(srv, tmp_path):
+    """The Expected vs result panel (quick: nothing wrong -> strict): the Expected x Got table, its click filters the
+    list and goes into the URL; the line table's filters; an Experiment link carries crit=eg:… into Prev / Next."""
+    async def scenario(call, js, wait_for):
+        await call("Page.enable")
+        await call("Page.navigate", url=srv + "/label/run/?run=o_detail&profile=strict")
+        assert await wait_for("!!document.querySelector('[data-testid=eg-matrix]')")
+        assert await js("document.querySelector('[data-testid=eg-shown]').textContent") == "showing 1 of 1"
+        await js("document.querySelector('[data-testid=eg-cell-keep-untouched]').click()")
+        assert await wait_for("location.search.includes('wexp=keep') && location.search.includes('wgot=untouched')")
+        href = await js("document.querySelector('[data-testid=expected-lab]').getAttribute('href')")
+        assert "crit=eg%3Akeep%3Auntouched" in href, href
+        # the line table: expected keep -> lines 2 and 3
+        assert await wait_for("!!document.querySelector('[data-testid=table-exp]')")
+        await js("(() => { const s = document.querySelector('[data-testid=table-exp]');"
+                 " Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'keep');"
+                 " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+        assert await wait_for("location.search.includes('exp_is=keep')")
+        assert await wait_for("[...document.querySelectorAll('[data-testid=label-docs] tbody tr[data-line]')].map(r => r.dataset.line).join() === '2,3'")
+        # the Experiment page opened with that filter: Prev / Next stop at it
+        await call("Page.navigate", url=srv + "/label/lab/?run=o_detail&file=b_test&line=1&crit=eg%3Akeep%3A")
+        assert await wait_for("!!document.querySelector('[data-testid=\"lab-crit-eg:keep:\"]')")
+        assert await js("document.querySelector('[data-testid=\"lab-crit-eg:keep:\"]').checked") is True
+        assert "expected keep → got any" in await js("document.querySelector('[data-testid=lab-nav-crit]').textContent")
+        await js("document.querySelector('[data-testid=lab-next]').click()")
+        assert await wait_for("location.search.includes('line=2') && location.search.includes('crit=eg')")
+
+    _browser(tmp_path, scenario)
+
+
+def test_other_fields_under_the_text(srv, tmp_path):
+    """2026-11-30: a line's other corpus fields (everything but the text) under its text: in the /doc and the simple
+    line API, on the run page (▸) and on the document page; folding is remembered."""
+    import urllib.request
+    from urllib.parse import urlencode
+    d = json.loads(urllib.request.urlopen(srv + "/api/labels/o_detail/doc?" + urlencode({"file": "b_test", "line": 3})).read())
+    assert d["source_fields"] == {"id": "t3", "expected_action": "keep", "clarity": "hard", "clarity_reason": "reason 3"}
+    assert d["text_field"] == "text"
+    s = json.loads(urllib.request.urlopen(srv + "/api/labels/simple/o_simple/line?" + urlencode({"file": "b_test", "line": 3})).read())
+    assert s["source_fields"]["clarity_reason"] == "reason 3" and "text" not in s["source_fields"]
+
+    async def scenario(call, js, wait_for):
+        await call("Page.enable")
+        await call("Page.navigate", url=srv + "/label/run/?run=o_detail&open=1")
+        assert await wait_for("!!document.querySelector('[data-testid=source-fields-1]')")
+        rows = await js("[...document.querySelectorAll('[data-testid=source-fields-1] tr')].map(r => r.dataset.field)")
+        assert rows == ["id", "expected_action", "clarity", "clarity_reason"], rows
+        await js("document.querySelector('[data-testid=source-fields-1] [data-testid=source-fields-json]').click()")
+        assert await wait_for("document.querySelector('[data-testid=source-fields-1] pre').textContent.includes('\"clarity_reason\": \"reason 1\"')")
+        await call("Page.navigate", url=srv + "/label/doc/?run=o_detail&file=b_test&line=2")
+        assert await wait_for("!!document.querySelector('[data-testid=source-fields] [data-field=clarity_reason]')")
+        await js("document.querySelector('[data-testid=source-fields-toggle]').click()")
+        assert await wait_for("!document.querySelector('[data-testid=source-fields] table')")
+        await call("Page.reload")
+        assert await wait_for("!!document.querySelector('[data-testid=source-fields-toggle]')")
+        assert await js("!document.querySelector('[data-testid=source-fields] table')")   # stays folded
+
+    _browser(tmp_path, scenario)

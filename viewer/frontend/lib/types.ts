@@ -463,7 +463,9 @@ export type LabelDocRow = {
   expect?: ExpectVerdict;
 };
 export type LabelDocsResp = { rows: LabelDocRow[]; total: number; counts: Record<string, number>; offset: number; limit: number;
-  expected?: { n: number; ok: number }; clarities?: Record<string, number> };
+  expected?: { n: number; ok: number }; clarities?: Record<string, number>;
+  /** the file's lines per expected -> got (n, and how many of them are as expected): the Expected / Got filters */
+  pairs?: { expected: string; got: string; n: number; ok: number }[] };
 export type ExpectedSummary = { n: number; ok: number; wrong: { file: string; line: number; id: string | null; expected: string;
   acceptable: string[]; got: string; note: string; paragraphs_wrong: number; no_row?: boolean;
   clarity?: string; clarity_reason?: string; gate_expected?: boolean }[];
@@ -486,6 +488,8 @@ export type LabelParagraph = {
 };
 export type LabelDocResp = {
   name: string; file: string; input: string | null; text: string | null; problem: string | null;
+  /** the line's other fields in the corpus (everything but the text field) */
+  source_fields?: Record<string, unknown>; text_field?: string;
   row: { line: number; id?: string; gate?: boolean; action: string; hits?: { kw: string; span: [number, number]; rule?: string }[];
          markers?: string[]; paragraphs?: LabelParagraph[]; labels?: string[]; flags?: string[]; tokens: number;
          tokens_removed?: number; rewrites?: number; error?: string;
@@ -556,6 +560,7 @@ export type SimpleRowsResp = { file: string; total: number; offset: number; limi
   counts: { decision: Record<string, number>; reason: Record<string, number>; keyword: Record<string, number> };
   fields: Record<string, string>; evidence: string; can_open: boolean; unit: string; expected?: { n: number; ok: number } };
 export type SimpleLineResp = { name: string; file: string; line: number; input: string | null; text: string | null;
+  source_fields?: Record<string, unknown>; text_field?: string;
   problem: string | null; row: Record<string, unknown> | null; evidence: (LabelDocResp["row"] & { decision?: string }) | null;
   hits: { start: number; end: number; kw: string | null; marker?: boolean }[]; policy: FlowPolicyData;
   policy_data: PolicyData | null; policy_path: string | null; settings: Record<string, unknown>; expect?: ExpectVerdict };

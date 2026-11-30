@@ -9,6 +9,7 @@ import { DocText } from "./LabelDocView";
 import { ErrorBox, Loading } from "./ui";
 import { backHere } from "@/lib/urlState";
 import { TextTools } from "./TextTools";
+import { SourceFields } from "./SourceFields";
 
 export function LineText({ run, file, line }: { run: string; file: string; line: number }) {
   const router = useRouter();
@@ -33,6 +34,7 @@ export function LineText({ run, file, line }: { run: string; file: string; line:
           {d.text !== null ? <div className="line-text-body"><DocText d={d} sel={-1}
             onSel={(i) => router.push(href("/label/doc", { run, file, line, para: i, back: backHere(line) }))} /></div>
             : <div className="faint">the source text is not available</div>}
+          <SourceFields fields={d.source_fields} textField={d.text_field} testid={`source-fields-${line}`} />
         </>) : null}
     </div>
   );

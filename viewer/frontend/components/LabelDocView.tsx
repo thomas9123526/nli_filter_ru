@@ -1,17 +1,19 @@
 "use client";
 // One document of an nli_label.py run: the text with its labelled paragraphs, and for the chosen paragraph the flow
 // gate → level 1 → level 2 → decision, with every score next to its threshold.
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactElement } from "react";
 import { api, useApi } from "@/lib/api";
 import { href, num } from "@/lib/format";
 import type { FlowPolicyData, LabelDocResp, LabelParagraph, LabelPolicyLabel } from "@/lib/types";
 import { Crumbs, ErrorBox, Loading, ScoreBar } from "./ui";
-import { safeBack } from "@/lib/urlState";
+import { backHere, safeBack } from "@/lib/urlState";
 import { TextTools } from "./TextTools";
 import { actionClass } from "./LabelRunView";
 import { LabLink } from "./LabLink";
 import { WholeLine } from "./WholeLine";
+import { SourceFields } from "./SourceFields";
+import { KeywordsNow, rerunHref } from "./KeywordsNow";
 
 const REASONS: Record<string, string> = {
   gate_negative: "Every gate label is below its threshold and there is no marker term: the keyword was incidental, the paragraph passes untouched.",
@@ -212,6 +214,7 @@ function CleanText({ c }: { c: NonNullable<LabelDocResp["clean"]> }) {
 
 export function LabelDocView() {
   const sp = useSearchParams();
+  const router = useRouter();
   const run = sp.get("run") || "", file = sp.get("file") || "", line = Number(sp.get("line") || 0);
   const res = useApi(run && file && line ? `labeldoc:${run}:${file}:${line}` : null, (s) => api.labelDoc(run, { file, line }, s));
   const [sel, setSel] = useState(Math.max(0, Number(sp.get("para")) || 0));  // ?para=N opens paragraph N (0-based)
@@ -267,13 +270,18 @@ export function LabelDocView() {
             {view === "cut" && d.text !== null ? <CutText d={d} /> : null}
             {view === "clean" && d.clean ? <CleanText c={d.clean} /> : null}
             {paras.length === 0 ? <div className="empty">No paragraph was labelled: {d.row.gate ? "" : "no keyword or marker hit (untouched)."}</div> : null}
+            {d.text ? <div style={{ padding: "0 12px" }}><KeywordsNow run={run} file={file} line={line}
+              rerunHref={rerunHref(run, file, { input: d.input, policy: d.policy_path, clean: !!d.clean?.available, settings: d.settings })} /></div> : null}
+            <div style={{ padding: "0 12px 12px" }}><SourceFields fields={d.source_fields} textField={d.text_field} /></div>
           </div>
           <div className="panel">
             <div className="row" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Flow</h2>
               {paras[sel] ? <a className="btn small" data-testid="try-this" href={href("/label/try", { run, file, line, para: sel })}
                 title="Open the Try page with this paragraph and the run's policy">Try this paragraph →</a> : null}
               {d.text ? <LabLink className="btn small" testid="lab-this" params={{ run, file, line, para: paras[sel] ? sel : undefined }}
-                title="Open the Experiment page with this paragraph: change any setting of the policy, compare with the run's policy; nothing is saved unless you confirm">Experiment →</LabLink> : null}
+                title="Open the Experiment page with this paragraph: change any setting of the policy, compare with the run's policy; nothing is saved unless you confirm">Experiment ¶{paras[sel] ? sel + 1 : ""} →</LabLink> : null}
+              {d.text ? <LabLink className="btn small" testid="lab-whole" params={{ run, file, line }} line={line}
+                title="Open the Experiment page with the whole line: every paragraph, with the keyword files as they are now">Experiment (whole line) →</LabLink> : null}
               {paras.length > 1 ? <span className="seg">{paras.map((p, i) => (
                 <button key={i} className={i === sel ? "on" : ""} onClick={() => setSel(i)} title={d.row.decided_by === i ? "this paragraph decided the line" : undefined}>
                   ¶{i + 1}{d.row.decided_by === i ? " ★" : ""} <span className={`badge ${actionClass(p.action)}`}>{p.action}</span></button>))}</span> : null}
@@ -283,6 +291,7 @@ export function LabelDocView() {
             {d.text && (paras.length || d.row.gate === false) ? (<><div className="flow-arrow">↓</div>
               <WholeLine text={d.text} row={d.row} policy={d.policy} unit={String(d.settings?.decision_unit || "paragraph")}
                 reviewAs={d.clean?.review_as || String(d.settings?.review_as || "keep")} sel={sel} onSel={setSel}
+                onTry={(sp) => router.push(href("/label/lab", { run, file, line, span: `${sp[0]}-${sp[1]}`, back: backHere(line) }))}
                 expected={d.expect ? { action: d.expect.expected, ok: d.expect.ok } : null} /></>) : null}
           </div>
         </div>

@@ -56,6 +56,24 @@ export function StartRunForm({ onChanged }: { onChanged: () => void }) {
   const [jobRun, setJobRun] = useState<string | null>(null);
   const [err, setErr] = useState<Error | null>(null);
   const [tsJudge, setTsJudge] = useState(true);
+  const [prefilled, setPrefilled] = useState<string | null>(null);
+  useEffect(() => {   // ?start_corpus=…&start_policy=… (a run page's "Run this file again"): the form filled in
+    const q = new URLSearchParams(window.location.search);
+    const c = q.get("start_corpus");
+    if (!c) return;
+    setCorpus("__custom__"); setCustom(c);
+    if (q.get("start_policy")) setPolicy(q.get("start_policy")!);
+    if (q.get("start_out")) setOut(q.get("start_out")!);
+    setOverwrite(false);
+    setClean(q.get("start_clean") !== "0");
+    setReviewAs(q.get("start_review_as") || "");
+    setMaxShare(q.get("start_max_share") || "");
+    setFirstCut(q.get("start_first_cut") === "1");
+    if (q.get("start_judge") === "0") setJudge(false);
+    setManual(null);
+    setPrefilled(c);
+    requestAnimationFrame(() => document.getElementById("start")?.scrollIntoView({ block: "start" }));
+  }, []);
 
   const src = corpus === "__custom__" ? custom.trim() : corpus;
   const outDir = out.trim() || `dataset/out_label_${base(src)}_${stamp()}`;
@@ -99,7 +117,9 @@ export function StartRunForm({ onChanged }: { onChanged: () => void }) {
   const policies = info.data?.policies || [];
 
   return (
-    <div className="panel" data-testid="label-start">
+    <div className="panel" data-testid="label-start" id="start">
+      {prefilled ? <div className="alert" data-testid="start-prefilled">Filled in to label <code>{prefilled}</code> again with the run&apos;s policy and
+        options (into a new folder, no --overwrite). Check the command below, then start it; afterwards compare the two runs on the run list.</div> : null}
       <div className="row"><strong>Start a run</strong>
         <span className="faint" style={{ fontSize: 12 }}>Runs through the model service: start it first with
           <code className="mono"> python nli_playground.py</code> (models needed for a run; <code className="mono">--no-models</code> is enough for redecide).</span>

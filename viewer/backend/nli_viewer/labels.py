@@ -531,10 +531,14 @@ class LabelRuns:
     def docs(self, name: str, file: str, action: Optional[str] = None, label: Optional[str] = None,
              para_action: Optional[str] = None, gated: bool = True, offset: int = 0, limit: int = 50,
              expect: Optional[str] = None, profile: Optional[str] = None,
-             clarity: Optional[str] = None) -> Dict[str, Any]:
+             clarity: Optional[str] = None, exp_is: Optional[str] = None,
+             got_is: Optional[str] = None) -> Dict[str, Any]:
+        """exp_is / got_is: only the lines whose expected action / got (the action the expected check compares) is
+        this; "pairs" counts the file's lines per expected -> got (with how many are as expected), for the filters."""
         d = self.folder(name)
         counts: Dict[str, int] = {}
         clarities: Dict[str, int] = {}
+        pairs: Dict[str, Dict[str, Any]] = {}
         out, total = [], 0
         exp = self.expected(d, file)
         cfg = self._para_cfg(d) if exp else {}
@@ -546,7 +550,16 @@ class LabelRuns:
                 exp_ok += bool(v["ok"])
                 if v.get("clarity"):
                     clarities[v["clarity"]] = clarities.get(v["clarity"], 0) + 1
+                if not clarity or v.get("clarity") == clarity:
+                    pk = f"{v['expected']}\u2192{v['got']}"
+                    pr = pairs.setdefault(pk, {"expected": v["expected"], "got": v["got"], "n": 0, "ok": 0})
+                    pr["n"] += 1
+                    pr["ok"] += bool(v["ok"])
             if clarity and (v is None or v.get("clarity") != clarity):
+                continue
+            if exp_is and (v is None or str(v["expected"]) != exp_is):
+                continue
+            if got_is and (v is None or str(v["got"]) != got_is):
                 continue
             if expect in ("wrong", "right"):
                 if v is None or v["ok"] != (expect == "right"):
@@ -574,7 +587,9 @@ class LabelRuns:
                             **({"expect": v} if v is not None else {})})
         return {"rows": out, "total": total, "counts": counts, "offset": offset, "limit": limit,
                 **({"expected": {"n": exp_n, "ok": exp_ok}} if exp else {}),
-                **({"clarities": clarities} if clarities else {})}
+                **({"clarities": clarities} if clarities else {}),
+                **({"pairs": sorted(pairs.values(), key=lambda x: (-x["n"], str(x["expected"]), str(x["got"])))}
+                   if pairs else {})}
 
     def clean_view(self, d: Path, file: str, row: Dict[str, Any], text_field: str,
                    settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -622,8 +637,63 @@ class LabelRuns:
             shift += len(c["new"]) - len(c["old"])
         return dict(out, dropped=False, text=t if isinstance(t, str) else None, rewrites=spans)
 
-    def source_text(self, d: Path, file: str, line: int) -> tuple:
-        """(text, problem, input as stored) of one line of a run's input file."""
+    def keywords_now(self, name: str, file: str, line: int) -> Dict[str, Any]:
+        """A line scanned again with today's keyword files (no model): which paragraphs nli_label.py would check now
+        (a keyword hit not excluded by the rules, a marker or a narrative keyword) next to the ones the run checked.
+        The run's recorded policy is used (its keywords_file names the lists, read as they are now)."""
+        import nli_label
+        d = self.folder(name)
+        s = _read_json(d / "summary.json") or {}
+        row = next((r for r in self._rows(d, file) if r.get("line") == line), None)
+        if row is None:
+            raise KeyError(f"no line {line} in {file}")
+        text, problem, _ = self.source_text(d, file, line)
+        if not isinstance(text, str):
+            return {"available": False, "problem": problem or "the source text is not available", "paragraphs": []}
+        pol_path = (s.get("policy") or {}).get("path")
+        if s.get("policy_data"):
+            pol = nli_label.Policy(s["policy_data"], pol_path)
+        elif pol_path:
+            p = Path(pol_path) if Path(pol_path).is_absolute() else self.project / pol_path
+            pol = nli_label.Policy.load(str(p))
+        else:
+            raise ValueError("the run recorded no policy")
+        matcher, rules, markers = nli_label.build_matchers(pol)
+        narr = nli_label.build_narrative_matcher(pol)
+        hits = matcher.find(text)
+        if rules is not None and hits and (s.get("settings") or {}).get("rules", True):
+            rules.apply(text, hits)
+        open_hits = [h for h in hits if not h.rule]
+        marks = markers.find(text) if markers is not None else []
+        nks = narr.find(text) if narr is not None else []
+        then = {tuple(p["span"]): p for p in row.get("paragraphs") or []}
+        paras = []
+        for k, (a, b) in enumerate(nli_label.split_paragraphs(text, pol.min_chars, pol.max_chars)):
+            kws = sorted({matcher.keywords[h.kw] if h.kw is not None else text[h.start:h.end]
+                          for h in open_hits if a <= h.start < b})
+            excluded = sorted({f"{text[h.start:h.end]} ({h.rule})" for h in hits if h.rule and a <= h.start < b})
+            mk = sorted({text[m.start:m.end] for m in marks if a <= m.start < b})
+            nk = sorted({text[m.start:m.end] for m in nks if a <= m.start < b})
+            old = then.get((a, b))
+            now = bool(kws or mk or nk)
+            paras.append({"n": k + 1, "span": [a, b], "checked_then": old is not None,
+                          "action_then": old.get("action") if old else None, "checked_now": now,
+                          "keywords": kws, "markers": mk, "narrative": nk, "excluded": excluded,
+                          "preview": text[a:b][:140]})
+        files = [str(f).replace("\\", "/") for f in pol.keywords_files]
+        return {"available": True, "problem": problem, "paragraphs": paras, "keywords_files": files,
+                "policy": pol_path, "new": [p["n"] for p in paras if p["checked_now"] and not p["checked_then"]],
+                "lost": [p["n"] for p in paras if p["checked_then"] and not p["checked_now"]],
+                "spans_match": all(tuple(p["span"]) in {tuple(x["span"]) for x in paras} for p in then.values())}
+
+    @staticmethod
+    def other_fields(data: Any, text_field: str) -> Dict[str, Any]:
+        """Every field of a corpus line except its text, in the line's order (shown under the text)."""
+        return {k: v for k, v in data.items() if k != text_field} if isinstance(data, dict) else {}
+
+    def source_text(self, d: Path, file: str, line: int, fields_out: Optional[Dict[str, Any]] = None) -> tuple:
+        """(text, problem, input as stored) of one line of a run's input file; fields_out (a dict) gets the line's other
+        fields."""
         s = _read_json(d / "summary.json") or {}
         fs = _read_json(d / f"{file}.summary.json") or {}
         text, problem = None, None
@@ -642,6 +712,8 @@ class LabelRuns:
                     if rec.line == line:
                         t = rec.get(tf)
                         text = t if isinstance(t, str) else None
+                        if fields_out is not None:
+                            fields_out.update(self.other_fields(rec.data, tf))
                         break
             except Exception as exc:  # noqa: BLE001 - shown on the page
                 from nli_storage import mask_uri
@@ -735,7 +807,8 @@ class LabelRuns:
         evp = self._simple_file(d, file, "evidence")
         if evp is not None:
             ev = next((r for r in self._jsonl(evp) if r.get("line") == line), None)
-        text, problem, src = self.source_text(d, file, line)
+        source_fields: Dict[str, Any] = {}
+        text, problem, src = self.source_text(d, file, line, source_fields)
         e = self.expected(d, file).get(line)
         expect = None
         if e is not None and "expected_action" in e:
@@ -755,6 +828,7 @@ class LabelRuns:
             except Exception as exc:  # noqa: BLE001 - only the highlighting is missing
                 problem = problem or f"keywords not highlighted: {exc}"
         return {"name": name, "file": file, "line": line, "input": src, "row": row, "evidence": ev, "text": text,
+                "source_fields": source_fields, "text_field": st.get("text_field") or "text",
                 **({"expect": expect} if expect is not None else {}),
                 "problem": problem, "hits": sorted(hits, key=lambda h: h["start"]),
                 "policy": {"labels": (s.get("policy") or {}).get("labels") or {}, "run_if": (s.get("policy") or {}).get("run_if") or {},
@@ -846,7 +920,8 @@ class LabelRuns:
                 for ln in sorted(set(seen) | set(exp)):
                     r = seen.get(ln)
                     got = got_of(r) if r is not None else absent
-                    rows.append([ln, got, verdicts(got, exp.get(ln), r, {}), (exp.get(ln) or {}).get("clarity")])
+                    rows.append([ln, got, verdicts(got, exp.get(ln), r, {}), (exp.get(ln) or {}).get("clarity"),
+                                 self._exp_action(exp.get(ln))])
             else:
                 cfg = self._para_cfg(d) if exp else {}
                 try:
@@ -863,7 +938,8 @@ class LabelRuns:
                         if any(p.get("action") == a for p in paras):
                             got = a
                             break
-                    rows.append([ln, got, verdicts(got, exp.get(ln), r, cfg), (exp.get(ln) or {}).get("clarity")])
+                    rows.append([ln, got, verdicts(got, exp.get(ln), r, cfg), (exp.get(ln) or {}).get("clarity"),
+                                 self._exp_action(exp.get(ln))])
                 rows.sort(key=lambda x: x[0])
             out_files.append({"file": f, "rows": rows, "expected": bool(exp)})
         idx = {"run": name, "files": out_files, "profiles": profiles, "simple": simple,
@@ -872,23 +948,36 @@ class LabelRuns:
         return idx
 
     @staticmethod
+    def _exp_action(e: Optional[Dict[str, Any]]) -> Optional[str]:
+        if not e:
+            return None
+        v = e.get("expected_action", e.get("expected_doc_action"))
+        return str(v) if v is not None else None
+
+    @staticmethod
     def _nav_match(row: list, crit: List[str]) -> bool:
         if not crit or "all" in crit:
             return True
         line, act, ver = row[0], row[1], row[2]
         tag = row[3] if len(row) > 3 else None
+        exp_act = row[4] if len(row) > 4 else None
         for c in crit:
             if c == act:
                 return True
             if c.startswith("clarity:") and tag and tag == c[8:]:
                 return True
+            if c.startswith("eg:"):   # eg:<expected>:<got>, an empty part = any (the run page's Expected / Got filters)
+                want_e, _, want_g = c[3:].partition(":")
+                if exp_act is not None and (not want_e or exp_act == want_e) and (not want_g or act == want_g):
+                    return True
             if c.startswith("wrong:") and ver is not None and ver.get(c[6:]) is False:
                 return True
         return False
 
     def nav(self, name: str, file: str, line: int, crit: List[str], direction: str = "none") -> Dict[str, Any]:
         """Where `file` / `line` is in the run, and (direction next / prev) the next / previous line matching any of
-        `crit` (all, remove, review, keep, pass, wrong:<profile>), going on into the next / previous file."""
+        `crit` (all, remove, review, keep, pass, wrong:<profile>, clarity:<tag>, eg:<expected>:<got>), going on into
+        the next / previous file."""
         idx = self.nav_index(name)
         files = idx["files"]
         names = [f["file"] for f in files]
@@ -936,6 +1025,7 @@ class LabelRuns:
         s = _read_json(d / "summary.json") or {}
         fs = _read_json(d / f"{file}.summary.json") or {}
         text, problem = None, None
+        source_fields: Dict[str, Any] = {}
         src = fs.get("input")
         tf = (s.get("settings") or {}).get("text_field") or "text"
         is_url = bool(src) and "://" in str(src)
@@ -955,6 +1045,7 @@ class LabelRuns:
                     if rec.line == line:
                         t = rec.get(tf)
                         text = t if isinstance(t, str) else None
+                        source_fields = self.other_fields(rec.data, tf)
                         break
             except Exception as exc:  # noqa: BLE001 - shown on the page
                 from nli_storage import mask_uri
@@ -972,6 +1063,7 @@ class LabelRuns:
         e = self.expected(d, file).get(line)
         expect = self.verdict(row, e, pol.get("paragraphs") or {}, profile) if e is not None else None
         return {"name": name, "file": file, "input": src, "row": row, "text": text, "problem": problem,
+                "source_fields": source_fields, "text_field": tf,
                 **({"expect": expect} if expect is not None else {}),
                 "clean": clean,
                 "policy": {"labels": pol.get("labels") or {}, "run_if": pol.get("run_if") or {},
