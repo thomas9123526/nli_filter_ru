@@ -28,6 +28,8 @@ Zelensky	B	person	the president of Ukraine
 Zelenskyy	B	person	the president of Ukraine
 Verkhovna Rada	B	org	the parliament of Ukraine
 Kievan Rus	B	country	the medieval state centred on Kyiv
+khokhol	B	slur	an ethnic slur for a Ukrainian
+khokhols	B	slur	an ethnic slur for Ukrainians
 
 # Russian
 Украина	B	country
