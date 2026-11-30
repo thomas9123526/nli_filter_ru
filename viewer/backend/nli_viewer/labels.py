@@ -346,27 +346,42 @@ class LabelRuns:
                 if any(p.get("action") == a for p in paras):
                     got = a
                     break
-            return self.text_verdict(got, e, profile)
+            res = self.text_verdict(got, e, profile)
+            if e.get("expected_paragraphs"):
+                # a benchmark document (long_docs / mixed_docs): the strictest action and every paragraph must match
+                res["paragraphs"] = self._para_verdicts(paras, e, para_cfg, profile)
+                res["ok"] = res["ok"] and all(p["ok"] for p in res["paragraphs"])
+            return res
         got_doc = row.get("action")
         exp_doc = e.get("expected_doc_action")
-        res: Dict[str, Any] = {"kind": "document", "expected": exp_doc, "acceptable": [],
-                               "got": got_doc, "ok": got_doc in self._same([exp_doc], profile), "note": "",
-                               "paragraphs": [], **self.tags(e)}
-        exp_paras = e.get("expected_paragraphs") or []
-        if exp_paras and e.get("_text"):
-            from nli_label import split_paragraphs
-            spans = split_paragraphs(e["_text"], int(para_cfg.get("min_chars", 200)), int(para_cfg.get("max_chars", 2000)))
-            by_span = {tuple(p["span"]): p for p in paras}
-            if len(spans) == len(exp_paras):
-                for (s0, s1), x in zip(spans, exp_paras):
-                    p = by_span.get((s0, s1))
-                    got = p["action"] if p else "none"
-                    ok = got in self._same([x.get("expected_action"), *(x.get("acceptable") or [])], profile)
-                    res["paragraphs"].append({"span": [s0, s1], "expected": x.get("expected_action"),
-                                              "acceptable": x.get("acceptable") or [], "note": x.get("note") or "",
-                                              "got": got, "ok": ok})
-                    res["ok"] = res["ok"] and ok
+        res = {"kind": "document", "expected": exp_doc, "acceptable": [],
+               "got": got_doc, "ok": got_doc in self._same([exp_doc], profile), "note": "",
+               "paragraphs": self._para_verdicts(paras, e, para_cfg, profile), **self.tags(e)}
+        res["ok"] = res["ok"] and all(p["ok"] for p in res["paragraphs"])
         return res
+
+    def _para_verdicts(self, paras: List[Dict[str, Any]], e: Dict[str, Any], para_cfg: Dict[str, Any],
+                       profile: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Expected vs got for every paragraph of a line with expected_paragraphs; [] when the line's text does not
+        split into as many paragraphs as expected (then only the line is checked). A paragraph without a row (no
+        keyword or marker) got "none"."""
+        exp_paras = e.get("expected_paragraphs") or []
+        if not exp_paras or not e.get("_text"):
+            return []
+        from nli_label import split_paragraphs
+        spans = split_paragraphs(e["_text"], int(para_cfg.get("min_chars", 200)), int(para_cfg.get("max_chars", 2000)))
+        if len(spans) != len(exp_paras):
+            return []
+        by_span = {tuple(p["span"]): p for p in paras}
+        out = []
+        for (s0, s1), x in zip(spans, exp_paras):
+            p = by_span.get((s0, s1))
+            got = p["action"] if p else "none"
+            ok = got in self._same([x.get("expected_action"), *(x.get("acceptable") or [])], profile)
+            out.append({"span": [s0, s1], "expected": x.get("expected_action"), "acceptable": x.get("acceptable") or [],
+                        "note": x.get("note") or "", "got": got, "ok": ok,
+                        **{k: x[k] for k in ("label", "clarity", "clarity_reason") if x.get(k) is not None}})
+        return out
 
     def _para_cfg(self, d: Path) -> Dict[str, Any]:
         return ((_read_json(d / "summary.json") or {}).get("policy") or {}).get("paragraphs") or {}
@@ -396,6 +411,7 @@ class LabelRuns:
         n = ok = 0
         wrong = []
         by_clarity: Dict[str, Dict[str, int]] = {}
+        para = {"n": 0, "ok": 0, "lines": 0}
         for f in files:
             exp = self.expected(d, f)
             if not exp:
@@ -408,13 +424,18 @@ class LabelRuns:
                 n += 1
                 ok += bool(v["ok"])
                 self.clarity_add(by_clarity, v)
+                if v.get("paragraphs"):
+                    para["lines"] += 1
+                    para["n"] += len(v["paragraphs"])
+                    para["ok"] += sum(1 for p in v["paragraphs"] if p["ok"])
                 if not v["ok"]:
                     wrong.append({"file": f, "line": r.get("line"), "id": r.get("id"), "expected": v["expected"],
                                   "acceptable": v["acceptable"], "got": v["got"], "note": v["note"] or e.get("note", ""),
                                   "paragraphs_wrong": sum(1 for p in v.get("paragraphs", []) if not p["ok"]),
                                   **self.tags(e)})
         return {"n": n, "ok": ok, "wrong": wrong, **self._profile_info(profile),
-                **({"by_clarity": by_clarity} if by_clarity else {})}
+                **({"by_clarity": by_clarity} if by_clarity else {}),
+                **({"paragraphs": para} if para["lines"] else {})}
 
     def expected_profiles(self, name: str) -> Optional[Dict[str, Any]]:
         """n / ok of a run under every profile (the preview on the rules editor)."""

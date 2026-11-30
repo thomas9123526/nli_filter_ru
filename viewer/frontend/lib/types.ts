@@ -454,7 +454,8 @@ export type LabelRunResp = {
 export type ExpectVerdict = {
   kind: "text" | "document"; expected: string; acceptable: string[]; got: string; ok: boolean; note: string; rule?: string;
   clarity?: string; clarity_reason?: string; gate_expected?: boolean;
-  paragraphs?: { span: [number, number]; expected: string; acceptable: string[]; note: string; got: string; ok: boolean }[];
+  paragraphs?: { span: [number, number]; expected: string; acceptable: string[]; note: string; got: string; ok: boolean;
+    label?: string; clarity?: string; clarity_reason?: string }[];
 };
 export type LabelDocRow = {
   line: number; id: string | null; action: string; labels: string[]; flags: string[]; tokens: number;
@@ -467,6 +468,8 @@ export type ExpectedSummary = { n: number; ok: number; wrong: { file: string; li
   acceptable: string[]; got: string; note: string; paragraphs_wrong: number; no_row?: boolean;
   clarity?: string; clarity_reason?: string; gate_expected?: boolean }[];
   by_clarity?: Record<string, { n: number; ok: number; review: number }>;
+  /** lines with expected_paragraphs (benchmark documents): every paragraph checked */
+  paragraphs?: { n: number; ok: number; lines: number };
   profile?: string; profiles?: string[]; default?: string; notes?: Record<string, string>; rules_problem?: string | null;
   simple?: boolean; unit?: string; note?: string; problem?: string } | null;
 export type ExpectedRulesData = { about?: string; default?: string; profiles: Record<string, { same: string[][]; note?: string }>;

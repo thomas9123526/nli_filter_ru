@@ -3,7 +3,7 @@
 Made 2026-11-25 from the collected benchmark in `dataset\benchmark\` by `tools\build_benchmark_corpus.py`; since
 2026-11-27 every source field is kept (the clarity tags among them) and sets without a side are accepted. The
 benchmark keeps growing, so the builder takes every `benchmark_ru_llm_<name>_v<N>.jsonl` it finds; the number of files
-and lines is printed by each build and written to the manifest (e.g. on 2026-11-27: 40 files, 440 lines). The source
+and lines is printed by each build and written to the manifest (e.g. on 2026-11-27: 40 files, 440 lines; on 2026-11-30 with the two document sets: 42 files, 450 lines). The source
 files are not changed.
 
 ## Folder structure
@@ -18,6 +18,8 @@ dataset/corpus_benchmark/
   ukrainian/<topic>/…
   shared/contested_history/contested_history__v1.jsonl.zst     sets without a side
   shared/negative_controls/negative_controls__v1.jsonl.zst
+  shared/long_docs/long_docs.jsonl.zst                  document sets: one line per document (see below)
+  shared/mixed_docs/mixed_docs.jsonl.zst
 dataset/corpus_benchmark.manifest.json                 every file, its lines, decisions and clarity counts
 ```
 
@@ -27,9 +29,34 @@ dataset/corpus_benchmark.manifest.json                 every file, its lines, de
 | `benchmark_ru_llm_ukrainian_<topic>_v<N>.jsonl` | `ukrainian` | `ukrainian_<topic>` | `ukrainian\<topic>\ukrainian_<topic>__v<N>.jsonl.zst` |
 | any other `benchmark_ru_llm_<name>_v<N>.jsonl` (e.g. `contested_history`, `negative_controls`) | `shared` | `<name>` | `shared\<name>\<name>__v<N>.jsonl.zst` |
 
-A new set needs no code change. Files without `_v<N>` (`benchmark_ru_llm_long_docs.jsonl`,
-`benchmark_ru_llm_mixed_docs.jsonl`) and `benchmark-clue-candidates.md` are not part of the corpus (the builder prints
-"skip …").
+A new set needs no code change. `benchmark-clue-candidates.md` and any other file is not part of the corpus (the
+builder prints "skip …").
+
+## Document sets (`long_docs`, `mixed_docs`; since 2026-11-30)
+
+A `benchmark_ru_llm_<name>.jsonl` without `_v<N>` whose lines have a `paragraphs` list is a **document set**: each line
+is one document with several paragraphs, and each paragraph has its own `decision`, `label`, `clarity` and
+`clarity_reason` (plus `doc_clarity`, `expected_kept` / `_removed` / `_review` / `_flag`, `title`, `type`, `note` for
+the document). It becomes `shared\<name>\<name>.jsonl.zst`, **one line per document**:
+
+| Field | Meaning |
+|---|---|
+| `id` | `<name>#<doc_id>`, e.g. `mixed_docs#M1` |
+| `text` | the paragraphs joined by a blank line; `nli_label.py` splits it back into the same paragraphs (each one is over 200 characters, the policy's `min_chars`) |
+| `expected_action` | the **strictest** paragraph decision (remove > flag > review > keep > pass), e.g. M1 (keep, remove, keep, remove) → `remove` |
+| `expected_paragraphs` | every paragraph's own expected action, with its `label`, `clarity`, `clarity_reason` (and `note` = the label) |
+| `clarity` | the source's `doc_clarity` |
+| `case`, `group` | `<name>`, `shared` |
+
+The other document fields are kept as they are. Document sets have no side, so `--sides russian` (the
+`corpus_benchmark_russian` build) leaves them out.
+
+**In the viewer** such a document is **as expected only when its strictest action and every paragraph match** (the
+document page lists "¶1 keep → keep ✓ …", with the paragraph's label and clarity on hover; the run page shows "N ¶ ✗").
+Expected vs result shows a **paragraphs** score (ok / n in how many documents) under the line counts. A paragraph
+without a keyword or marker is not checked and gets "none": the quick profile counts it as keep, strict does not. If
+the run's paragraph settings split a document differently, only the line is checked. On 2026-11-30: 10 documents, 82
+paragraphs (L3 has a `flag` paragraph, so its line expects `flag`; see the open point on flag lines below).
 
 ## A line
 

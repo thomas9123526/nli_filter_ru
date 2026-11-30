@@ -130,3 +130,54 @@ def test_label_run_same_with_or_without_extra_fields(tmp_path, monkeypatch):
                                "--policy", str(pol_path)]) == 0
         labels[name] = (out / "in.labels.jsonl").read_text(encoding="utf-8")
     assert labels["plain"] and labels["plain"] == labels["tagged"]
+
+
+def test_document_sets(tmp_path, capsys):
+    """long_docs / mixed_docs: one line per document, strictest decision, expected_paragraphs; split back the same."""
+    src, out = make_src(tmp_path), tmp_path / "corpus"
+    p1 = "A Kyiv studio released a photo app. " * 7
+    p2 = "Its founder married a television presenter and fans follow his holidays. " * 4
+    p3 = "The studio works from an old warehouse near the river with high ceilings. " * 4
+    write_jsonl(src / "benchmark_ru_llm_mixed_docs.jsonl", [
+        {"doc_id": "M1", "type": "mixed", "title": "A studio", "doc_clarity": "hard", "note": "synthetic",
+         "expected_kept": [1, 3], "expected_removed": [2], "expected_review": [], "expected_flag": [],
+         "paragraphs": [{"p": 1, "text": p1, "decision": "keep", "label": "ua_science_technology", "clarity": "clear"},
+                        {"p": 2, "text": p2, "decision": "remove", "label": "ua_celebrities", "clarity": "clear",
+                         "clarity_reason": "celebrity"},
+                        {"p": 3, "text": p3, "decision": "review", "label": "ua_geography", "clarity": "hard"}]},
+        {"doc_id": "M2", "doc_clarity": "clear",
+         "paragraphs": [{"p": 1, "text": p1, "decision": "keep"}, {"p": 2, "text": p3, "decision": "keep"}]},
+    ])
+    assert bbc.main(["--src", str(src), "--out", str(out)]) == 0
+    docs = read_zst(out / "shared/mixed_docs/mixed_docs.jsonl.zst")
+    m1, m2 = docs
+    assert m1["id"] == "mixed_docs#M1" and m1["case"] == "mixed_docs" and m1["group"] == "shared"
+    assert m1["text"] == "\n\n".join(x.strip() for x in (p1, p2, p3))
+    assert m1["expected_action"] == "remove" and m2["expected_action"] == "keep"   # the strictest paragraph
+    assert [x["expected_action"] for x in m1["expected_paragraphs"]] == ["keep", "remove", "review"]
+    assert m1["expected_paragraphs"][1] == {"p": 2, "expected_action": "remove", "label": "ua_celebrities",
+                                            "clarity": "clear", "clarity_reason": "celebrity", "note": "ua_celebrities"}
+    assert m1["clarity"] == "hard" and "doc_clarity" not in m1 and "paragraphs" not in m1
+    assert m1["title"] == "A studio" and m1["expected_removed"] == [2] and m1["note"] == "synthetic"
+    spans = nli_label.split_paragraphs(m1["text"], 200, 2000)
+    assert len(spans) == 3   # nli_label.py finds the same paragraphs
+    man = json.loads((tmp_path / "corpus.manifest.json").read_text(encoding="utf-8"))
+    f = [x for x in man["files"] if x["from"] == "benchmark_ru_llm_mixed_docs.jsonl"][0]
+    assert f["documents"] is True and f["lines"] == 2 and f["paragraphs"] == 5
+    assert f["paragraph_decisions"] == {"keep": 3, "remove": 1, "review": 1}
+    assert man["lines_per_side"]["shared"] == 3
+    # the old long_docs file in make_src has no "paragraphs": still skipped
+    assert "skip benchmark_ru_llm_long_docs.jsonl" in capsys.readouterr().err
+    # --sides russian leaves the document sets out
+    out2 = tmp_path / "ru"
+    assert bbc.main(["--src", str(src), "--out", str(out2), "--sides", "russian"]) == 0
+    assert not list(out2.rglob("mixed_docs*"))
+
+
+def test_document_set_problems(tmp_path):
+    import pytest
+    src = tmp_path / "b"
+    src.mkdir()
+    write_jsonl(src / "benchmark_ru_llm_long_docs.jsonl", [{"doc_id": "L1", "paragraphs": [{"text": "x"}]}])
+    with pytest.raises(SystemExit, match="paragraph 1: needs"):
+        bbc.main(["--src", str(src), "--out", str(tmp_path / "o")])

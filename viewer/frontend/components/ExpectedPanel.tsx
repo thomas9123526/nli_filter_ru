@@ -34,6 +34,10 @@ export function ExpectedPanel({ run, profile, setProfile, onFile, onOpen }: {
           <Link href={href("/label/expected-rules", { run })}>rules →</Link></span>
       </div>
       {ex.by_clarity && Object.keys(ex.by_clarity).length ? <ClarityScores by={ex.by_clarity} /> : null}
+      {ex.paragraphs ? <div className="panel-body faint" style={{ fontSize: 13, paddingTop: 0 }} data-testid="expected-paragraphs"
+        title="documents with an expected action per paragraph (e.g. long_docs, mixed_docs): such a document is as expected only when its strictest action and every paragraph match">
+        <strong>paragraphs</strong> {ex.paragraphs.ok} / {ex.paragraphs.n} as expected ({ex.paragraphs.n ? Math.round(100 * ex.paragraphs.ok / ex.paragraphs.n) : 0} %)
+        in {ex.paragraphs.lines} document{ex.paragraphs.lines === 1 ? "" : "s"}</div> : null}
       {ex.rules_problem ? <div className="alert">{ex.rules_problem}</div> : null}
       {ex.problem ? <div className="alert">{ex.problem}</div> : null}
       {ex.note ? <div className="panel-body faint" style={{ fontSize: 12 }}>{ex.note}</div> : null}

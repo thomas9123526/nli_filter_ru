@@ -163,7 +163,8 @@ function ExpectBox({ e, sel }: { e: NonNullable<LabelDocResp["expect"]>; sel?: [
             <span className={`badge ${actionClass(cur.got)}`}>{cur.got}</span> {mark(cur.ok)}
             {cur.note ? <span className="faint" style={{ fontSize: 12 }}> · {cur.note}</span> : null}</div> : null}
           <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>all paragraphs: {e.paragraphs.map((p, i) => (
-            <span key={i} className="chip" title={p.note}>¶{i + 1} {p.expected} → {p.got} {p.ok ? "✓" : "✗"}</span>))}</div>
+            <span key={i} className="chip" title={[p.note, p.clarity ? `${p.clarity}${p.clarity_reason ? `: ${p.clarity_reason}` : ""}` : ""].filter(Boolean).join(" · ")}>
+              ¶{i + 1} {p.expected} → {p.got} {p.ok ? "✓" : "✗"}{p.clarity && p.clarity !== "clear" ? <span className="faint"> ({p.clarity})</span> : null}</span>))}</div>
         </div>) : null}
     </div>
   );
