@@ -14,13 +14,16 @@ from __future__ import annotations
 import copy
 import json
 import os
+import queue
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 # the engine modules sit next to this package (repository) or are installed with it (pip)
 _HERE = Path(__file__).resolve().parent.parent
@@ -118,7 +121,14 @@ class TextFilter:
     thresholds    {label: threshold}: replaces those labels' thresholds
     models        "local" (in this process), "http(s)://host:port" (a running nli_playground.py), or a scorer object
     judge         use the second (judge) model for uncertain scores (local: its name, e.g. "deberta"; False = none)
-    fast_model    local: the first model (default "modernbert"); device, models_root, batch_size: local settings
+    fast_model    local: the first model (default "modernbert")
+    speed (local): device ("auto" = every GPU, "cuda:0", "cuda:0,cuda:1", "cpu"), batch_size (pairs per model
+                  batch), max_batch_tokens (cap a batch by tokens instead), mode ("auto" | "single" | "thread" |
+                  "process": how several GPUs are used), workers_per_device (model copies per device), dtype ("auto",
+                  "float16", "bfloat16", "float32"), max_length (tokens per pair, default 512), cpu_threads, models_root
+    inflight      batches decide_stream works on at once (default 2): while one batch is in a CPU step (splitting,
+                  keyword scan, decisions), another uses the models, so the GPU waits less. Local models then run in
+                  mode "thread" (a worker thread owns each model: safe for several batches at once)
     review_as     "keep" (default) or "remove": whether review paragraphs are cut from clean_text
     unit          "paragraph" (default: only the problem paragraphs are cut) or "line" (the whole text is kept or
                   dropped by its strictest paragraph)
@@ -130,6 +140,8 @@ class TextFilter:
                  hypotheses: Optional[Dict[str, str]] = None, thresholds: Optional[Dict[str, float]] = None,
                  models: Any = "local", judge: Union[bool, str] = True, fast_model: str = "modernbert",
                  device: str = "auto", models_root: Optional[str] = None, batch_size: int = 32,
+                 max_batch_tokens: Optional[int] = None, mode: str = "auto", workers_per_device: int = 1,
+                 dtype: str = "auto", max_length: int = 512, cpu_threads: Optional[int] = None, inflight: int = 2,
                  uncertain_band: Sequence[float] = (0.6, 0.95), review_as: str = "keep", unit: str = "paragraph",
                  base_dir: Optional[Union[str, os.PathLike]] = None, timeout: float = 300.0):
         bases: List[Path] = [Path(base_dir).resolve() if base_dir else Path.cwd()]
@@ -185,25 +197,38 @@ class TextFilter:
         self.policy_data = data
         self.policy = nli_label.Policy(data, self.policy_path or "policy_data")   # checks it (ValueError)
         self.matcher, self.rules, self.markers = nli_label.build_matchers(self.policy)
+        self.narrative = nli_label.build_narrative_matcher(self.policy)
         self.review_as, self.unit, self.timeout = review_as, unit, timeout
         self.use_judge = bool(judge)
         self.uncertain_band = tuple(float(x) for x in uncertain_band)
         self.url = models.rstrip("/") if self.remote else None
         self._labeller = None
+        self._scorer = None
+        self._owns_scorer = False
+        self._pairs0 = (0, 0)
+        self._t_start: Optional[float] = None
+        self.inflight = max(1, int(inflight))
+        self._lock = threading.Lock()
+        self.stats: Dict[str, Any] = self._zero_stats()      # since init (last_stats: the last call)
+        self.last_stats: Dict[str, Any] = self._zero_stats()
         if not self.remote:
             if isinstance(models, str):
                 if models != "local":
                     raise ValueError('models must be "local", an http(s):// address or a scorer object')
-                args = SimpleNamespace(device=device, mode="auto", dtype="auto", max_length=512, models_root=models_root,
-                                       cpu_threads=None, workers_per_device=1, fast_model=fast_model,
-                                       batch_size=batch_size, uncertain_band=list(self.uncertain_band),
-                                       judge_model=(judge if isinstance(judge, str) else "deberta") if judge else "none")
-                scorer = nli_label.build_scorer(args)[0]
+                if mode == "auto" and self.inflight > 1:
+                    mode = "thread"      # one device would be "single": the model in the calling thread (not for 2+ batches)
+                pools = self._local_scorer(fast_model, judge, device, mode, dtype, max_length, models_root,
+                                           cpu_threads, workers_per_device, batch_size, max_batch_tokens)
+                from nli_filter import CascadeScorer
+                scorer = CascadeScorer(pools["fast"], pools["judge"], self.uncertain_band)
+                self._owns_scorer = True
             else:
                 scorer = models    # a scorer object
+            self._scorer = scorer
+            self._pairs0 = self._pairs()
             self._labeller = nli_label.Labeller(
                 self.policy, self.matcher, self.rules, scorer, self.policy.rewriter(), marker_matcher=self.markers,
-                narrative_matcher=nli_label.build_narrative_matcher(self.policy), review_as=review_as, unit=unit)
+                narrative_matcher=self.narrative, review_as=review_as, unit=unit)
 
     # ---------------------------------------------------------------------------------------------------------------
     def decide(self, text: str) -> Decision:
@@ -211,20 +236,176 @@ class TextFilter:
         return self.decide_many([text])[0]
 
     def decide_many(self, texts: Sequence[str]) -> List[Decision]:
-        """The decisions for several texts, in order (scored together: faster than one by one)."""
+        """The decisions for several texts, in order. All their (paragraph, hypothesis) pairs are scored together, so
+        a large batch (hundreds or thousands of texts) fills the model batches: much faster than one by one."""
         texts = list(texts)
         if not all(isinstance(t, str) for t in texts):
             raise TypeError("texts must be strings")
         if not texts:
             return []
+        t0 = time.perf_counter()
+        f0, j0 = self._pairs()
         if self.remote:
-            rows, cleans = self._remote(texts)
+            rows, cleans, pairs = self._remote(texts)
         else:
             recs = [Record("text", i + 1, {"text": t}, t.encode("utf-8")) for i, t in enumerate(texts)]
             outs = self._labeller.process(recs)
             rows = [o.row for o in outs]
             cleans = [(o.clean or {}).get("text") if o.clean is not None else None for o in outs]
-        return [self._decision(t, r, c) for t, r, c in zip(texts, rows, cleans)]
+            f1, j1 = self._pairs()
+            pairs = (f1 - f0, j1 - j0)
+        out = [self._decision(t, r, c) for t, r, c in zip(texts, rows, cleans)]
+        with self._lock:
+            self._count(texts, rows, out, pairs, t0, time.perf_counter())
+        return out
+
+    def needs_model(self, texts: Sequence[str]) -> List[bool]:
+        """The keyword / marker scan only (CPU, no model): False = the text has no keyword or marker and decide()
+        answers keep without the model. A pipeline can send only the True ones to the GPU stage."""
+        out = []
+        narr = self.narrative
+        for t in texts:
+            hits = self.matcher.find(t)
+            if self.rules is not None and hits:
+                self.rules.apply(t, hits)
+            out.append(any(not h.rule for h in hits) or bool(self.markers and self.markers.find(t))
+                       or bool(narr and narr.find(t)))
+        return out
+
+    def decide_stream(self, items: Iterable[Any], batch: int = 1000, text: Optional[Callable[[Any], str]] = None,
+                      prefetch: int = 2, inflight: Optional[int] = None) -> Iterator[Tuple[Any, Decision]]:
+        """(item, Decision) for every item, in order, scored `batch` texts at a time. A background thread reads the
+        next batches from `items` (e.g. a generator that decompresses files, or a queue), and `inflight` batches
+        (default: the TextFilter's, 2) are decided at once, so reading, the CPU steps and the models overlap.
+        text(item) gives the text (default: the item is the text)."""
+        get = text or (lambda x: x)
+        n = max(1, int(inflight or self.inflight))
+        q: "queue.Queue[Any]" = queue.Queue(maxsize=max(1, int(prefetch), n))
+        done = object()
+
+        def reader():
+            try:
+                buf = []
+                for it in items:
+                    buf.append(it)
+                    if len(buf) >= batch:
+                        q.put(buf)
+                        buf = []
+                if buf:
+                    q.put(buf)
+                q.put(done)
+            except BaseException as exc:  # noqa: BLE001 - handed to the caller
+                q.put(exc)
+
+        th = threading.Thread(target=reader, name="nli_component-reader", daemon=True)
+        th.start()
+        if n == 1:
+            while True:
+                got = q.get()
+                if got is done:
+                    break
+                if isinstance(got, BaseException):
+                    raise got
+                for it, d in zip(got, self.decide_many([get(x) for x in got])):
+                    yield it, d
+            return
+        from collections import deque
+        from concurrent.futures import ThreadPoolExecutor
+        pending: "deque[Tuple[List[Any], Any]]" = deque()
+        with ThreadPoolExecutor(n, thread_name_prefix="nli_component-batch") as ex:
+            try:
+                while True:
+                    got = q.get()
+                    if got is done:
+                        break
+                    if isinstance(got, BaseException):
+                        raise got
+                    pending.append((got, ex.submit(self.decide_many, [get(x) for x in got])))
+                    while len(pending) >= n:
+                        its, fut = pending.popleft()
+                        for it, d in zip(its, fut.result()):
+                            yield it, d
+                while pending:
+                    its, fut = pending.popleft()
+                    for it, d in zip(its, fut.result()):
+                        yield it, d
+            finally:
+                for _, fut in pending:
+                    fut.cancel()
+
+    def close(self) -> None:
+        """Release the models (their worker threads / processes and GPU memory). Done automatically with `with`."""
+        if self._owns_scorer and self._scorer is not None and hasattr(self._scorer, "close"):
+            self._scorer.close()
+        self._scorer = None
+        self._labeller = None
+
+    def __enter__(self) -> "TextFilter":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    # ---- speed figures ---------------------------------------------------------------------------------------------
+    @staticmethod
+    def _zero_stats() -> Dict[str, Any]:
+        return {"calls": 0, "texts": 0, "texts_with_keywords": 0, "paragraphs_checked": 0, "pairs": 0,
+                "judge_pairs": 0, "seconds": 0.0, "wall_seconds": 0.0, "actions": {a: 0 for a in ACTIONS}}
+
+    def reset_stats(self) -> None:
+        """Start the totals (stats) again from zero."""
+        with self._lock:
+            self.stats = self._zero_stats()
+            self._pairs0 = self._pairs()
+            self._t_start = None
+
+    def _pairs(self) -> Tuple[int, int]:
+        sc = self._scorer
+        return (int(getattr(sc, "fast_pairs", 0) or 0), int(getattr(sc, "judge_pairs", 0) or 0)) if sc else (0, 0)
+
+    def _count(self, texts, rows, decisions, pairs, t0, t1) -> None:
+        """seconds = the time spent in calls (overlapping calls add up); wall_seconds = from the first call's start
+        to the last call's end (texts_per_second / pairs_per_second of the totals use it: the real throughput)."""
+        seconds = t1 - t0
+        last = self._zero_stats()
+        last.update(calls=1, texts=len(texts), texts_with_keywords=sum(1 for r in rows if r.get("gate")),
+                    paragraphs_checked=sum(len(r.get("paragraphs") or []) for r in rows),
+                    pairs=int(pairs[0]), judge_pairs=int(pairs[1]), seconds=round(seconds, 4))
+        for d in decisions:
+            last["actions"][d.action] += 1
+        last["texts_per_second"] = round(len(texts) / seconds, 1) if seconds > 0 else None
+        last["pairs_per_second"] = round(last["pairs"] / seconds, 1) if seconds > 0 else None
+        self.last_stats = last
+        tot = self.stats
+        for k in ("calls", "texts", "texts_with_keywords", "paragraphs_checked", "pairs", "judge_pairs"):
+            tot[k] += last[k]
+        if not self.remote and self._scorer is not None:
+            # with batches in flight a call's own pair count can include another's: the totals come from the
+            # scorer's counters (exact); the last call's pairs are then approximate
+            f, j = self._pairs()
+            tot["pairs"], tot["judge_pairs"] = f - self._pairs0[0], j - self._pairs0[1]
+        tot["seconds"] = round(tot["seconds"] + seconds, 4)
+        if getattr(self, "_t_start", None) is None or t0 < self._t_start:
+            self._t_start = t0
+        wall = t1 - self._t_start
+        tot["wall_seconds"] = round(max(tot.get("wall_seconds", 0.0), wall), 4)
+        for a in ACTIONS:
+            tot["actions"][a] += last["actions"][a]
+        w = tot["wall_seconds"]
+        tot["texts_per_second"] = round(tot["texts"] / w, 1) if w > 0 else None
+        tot["pairs_per_second"] = round(tot["pairs"] / w, 1) if w > 0 else None
+
+    @staticmethod
+    def _local_scorer(fast_model, judge, device, mode, dtype, max_length, models_root, cpu_threads,
+                      workers_per_device, batch_size, max_batch_tokens):
+        from nli_models import NLIPool, quiet_transformers
+        quiet_transformers()
+        common = dict(devices=device, mode=mode, dtype=dtype, max_length=max_length, models_root=models_root,
+                      cpu_threads=cpu_threads, workers_per_device=max(1, int(workers_per_device)),
+                      batch_size=int(batch_size), max_batch_tokens=max_batch_tokens)
+        fast = NLIPool(fast_model, **common)
+        jm = (judge if isinstance(judge, str) else "deberta") if judge else None
+        return {"fast": fast, "judge": NLIPool(jm, **common) if jm else None}
 
     def _remote(self, texts: List[str]):
         for t in texts:
@@ -232,6 +413,7 @@ class TextFilter:
                 raise ValueError(f"a model service takes texts of at most {REMOTE_MAX_CHARS} characters")
         rows: List[Dict[str, Any]] = []
         cleans: List[Optional[str]] = []
+        fast = judge = 0
         for i in range(0, len(texts), REMOTE_MAX_TEXTS):
             body = {"texts": texts[i:i + REMOTE_MAX_TEXTS], "policy_data": self.policy_data, "all_labels": False,
                     "use_judge": self.use_judge, "review_as": self.review_as, "decision_unit": self.unit,
@@ -248,7 +430,9 @@ class TextFilter:
                 raise RuntimeError(f"model service {self.url} not reachable: {exc.reason}") from None
             rows += res["rows"]
             cleans += res.get("clean") or [None] * len(res["rows"])
-        return rows, cleans
+            fast += int((res.get("pairs") or {}).get("fast") or 0)
+            judge += int((res.get("pairs") or {}).get("judge") or 0)
+        return rows, cleans, (fast, judge)
 
     def _decision(self, text: str, row: Dict[str, Any], clean: Optional[str]) -> Decision:
         if row.get("error"):

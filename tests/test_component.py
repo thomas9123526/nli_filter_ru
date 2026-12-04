@@ -114,3 +114,112 @@ def test_real_policy_file_loads():
     f = TextFilter(ROOT / "policy" / "russia_llm_policy_v2.json", models=FakeScorer())
     assert f.policy.keyword_forms and len(f.matcher.keywords) > 100 and "khokhol" in f.policy.markers
     assert f.decide("Nothing to see here.").action == "keep"
+
+
+# ---- speed (2026-12-04): stats, needs_model, decide_stream, close, the speed test tool ----------------------------
+def test_stats_and_needs_model():
+    f = TextFilter(POLICY, keywords=["Russia", "Moscow"], models=FakeScorer())
+    assert f.needs_model(TEXTS) == [True, True, True, True, False]
+    assert f.needs_model(["special military operation, nothing else"]) == [True]     # a marker
+    f.decide_many(TEXTS)
+    st = f.last_stats
+    assert st["texts"] == 5 and st["texts_with_keywords"] == 4 and st["paragraphs_checked"] == 5
+    assert st["pairs"] > 0 and st["actions"] == {"keep": 1, "remove": 2, "review": 1, "flag": 1}
+    assert st["texts_per_second"] and st["pairs_per_second"]
+    f.decide(TEXTS[4])                                   # no keyword: no model pairs
+    assert f.last_stats["pairs"] == 0 and f.stats["calls"] == 2 and f.stats["texts"] == 6
+
+
+def test_decide_stream_keeps_order_and_overlaps():
+    import threading
+    f = TextFilter(POLICY, keywords=["Russia", "Moscow"], models=FakeScorer())
+    seen_threads = set()
+
+    def items():                                         # e.g. a generator that decompresses files
+        for i in range(23):
+            seen_threads.add(threading.current_thread().name)
+            yield {"id": i, "body": TEXTS[i % 5]}
+    out = list(f.decide_stream(items(), batch=5, text=lambda x: x["body"]))
+    assert [it["id"] for it, _ in out] == list(range(23))
+    assert [d.action for _, d in out] == [EXPECTED[i % 5][0] for i in range(23)]
+    assert seen_threads == {"nli_component-reader"}      # the items are read in the background thread
+    assert f.stats["calls"] == 5                         # 5 + 5 + 5 + 5 + 3
+
+    def broken():
+        yield TEXTS[0]
+        raise OSError("bad archive")
+    with pytest.raises(OSError, match="bad archive"):
+        list(f.decide_stream(broken(), batch=10))
+
+
+def test_close_and_with():
+    class Closing(FakeScorer):
+        closed = False
+
+        def close(self):
+            Closing.closed = True
+    with TextFilter(POLICY, keywords=["Russia"], models=Closing()) as f:
+        assert f.decide(TEXTS[0]).action == "remove"
+    assert not Closing.closed                            # a scorer object given by the caller is the caller's to close
+
+
+def test_bench_tool(tmp_path, capsys):
+    from nli_component import bench
+    sample = tmp_path / "sample.jsonl"
+    sample.write_text("".join(json.dumps({"text": TEXTS[i % 5]}) + "\n" for i in range(40)), encoding="utf-8")
+    pol = tmp_path / "pol.json"
+    pol.write_text(json.dumps(dict(POLICY, keywords=["Russia", "Moscow"])), encoding="utf-8")
+
+    def make(**kw):   # the tool's settings arrive here; the stand-in scorer replaces the models
+        assert kw["batch_size"] in (16, 64) and kw["judge"] is True
+        return TextFilter(kw["policy"], keywords=kw["keywords"], models=FakeScorer())
+    out = tmp_path / "bench.json"
+    assert bench.main(["--texts", str(sample), "--policy", str(pol), "--batch", "4", "40", "--batch-size", "16", "64",
+                       "--json", str(out)], make_filter=make) == 0
+    res = json.loads(out.read_text(encoding="utf-8"))
+    runs = res["results"][0]["runs"]
+    assert res["texts"] == 40 and len(res["results"]) == 2
+    assert [(r["batch"], r["inflight"]) for r in runs] == [(4, 1), (4, 2), (40, 1), (40, 2)]   # --inflight 1 2 (default)
+    r = res["results"][0]
+    assert r["keyword_scan"]["share"] == 0.8 and r["runs"][0]["texts"] == 40 and r["runs"][0]["calls"] == 10
+    assert res["best"]["texts_per_call"] in (4, 40)
+    printed = capsys.readouterr().out
+    assert "80.0 % of the texts have a keyword" in printed and "fastest:" in printed
+    txt = tmp_path / "s.txt"
+    txt.write_text("Russia ballet film here, long enough.\n\nNo keyword.\n", encoding="utf-8")
+    assert bench.read_texts(str(txt)) == ["Russia ballet film here, long enough.", "No keyword."]
+
+
+def test_decide_stream_inflight_overlaps_batches():
+    """inflight=3: up to 3 batches are decided at once (the scorer sees overlapping calls); results stay in order and
+    the totals stay exact (pairs from the scorer's counters, texts/s from the wall clock)."""
+    import threading
+    import time as _t
+
+    class Slow(FakeScorer):
+        active = peak = 0
+        lock = threading.Lock()
+
+        def score(self, premises, hyps):
+            with Slow.lock:
+                Slow.active += 1
+                Slow.peak = max(Slow.peak, Slow.active)
+            _t.sleep(0.05)
+            try:
+                return super().score(premises, hyps)
+            finally:
+                with Slow.lock:
+                    Slow.active -= 1
+    f = TextFilter(POLICY, keywords=["Russia", "Moscow"], models=Slow(), inflight=3)
+    out = list(f.decide_stream(((i, TEXTS[i % 5]) for i in range(30)), batch=2, text=lambda x: x[1]))
+    assert [it[0] for it, _ in out] == list(range(30))
+    assert [d.action for _, d in out] == [EXPECTED[i % 5][0] for i in range(30)]
+    assert Slow.peak >= 2                                  # batches really overlapped
+    one = TextFilter(POLICY, keywords=["Russia", "Moscow"], models=FakeScorer(), inflight=1)
+    list(one.decide_stream(TEXTS * 6, batch=2))
+    assert f.stats["pairs"] == one.stats["pairs"] and f.stats["texts"] == 30
+    assert f.stats["wall_seconds"] <= f.stats["seconds"]   # overlapping calls: wall clock < summed call time
+    f.reset_stats()
+    assert f.stats["texts"] == 0 and f.stats["pairs"] == 0
+    f.decide(TEXTS[0])
+    assert f.stats["pairs"] == f.last_stats["pairs"] > 0
