@@ -47,3 +47,8 @@ keywords/*.tmp
 output/.backup/
 output/*.tmp
 viewer/.backup/
+
+# pip build leftovers (pyproject.toml: the nli-textfilter package)
+build/
+*.egg-info/
+dist/

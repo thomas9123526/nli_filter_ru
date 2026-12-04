@@ -386,6 +386,10 @@ class Policy:
         # keywords_file: one file or a list; rewrite_place_names: false = this policy never rewrites place names
         kf = data.get("keywords_file")
         self.keywords_files: List[str] = [kf] if isinstance(kf, str) else [str(x) for x in (kf or [])]
+        # keywords: keyword-file lines given in the policy itself (same columns, TAB-separated), added to the files'
+        # (the component nli_component.TextFilter sends its keywords this way, also to a model service)
+        kl = data.get("keywords")
+        self.keywords_inline: List[str] = [kl] if isinstance(kl, str) else [str(x) for x in (kl or [])]
         self.rewrite_place_names = bool(data.get("rewrite_place_names", True))
         # the policy's own place-name table and exceptions (default: policy/place_names.csv, Russian -> Ukrainian)
         self.place_names_file: Optional[str] = data.get("place_names_file") or None
@@ -1324,6 +1328,12 @@ def build_matchers(policy: Policy):
             kw_file = str(HERE / kw_file)
         if Path(kw_file).is_file():
             entries += load_lexicon(kw_file)
+    if policy.keywords_inline:
+        from nli_filter import parse_keywords
+        try:
+            entries += parse_keywords(policy.keywords_inline)
+        except ValueError as exc:
+            raise ValueError(f"policy keywords: {exc}") from None
     if not entries:
         entries = list(cdef["keywords"])
     form_of: Dict[str, str] = {}

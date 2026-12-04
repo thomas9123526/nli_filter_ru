@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nli-textfilter"
+version = "0.1.0"
+description = "Decide keep / remove / review / flag for texts with an nli_label.py policy (keywords, NLI hypotheses, thresholds)"
+readme = "README_component.md"
+requires-python = ">=3.10"
+dependencies = []                      # with a model service (models="http://..."): the standard library is enough
+
+[project.optional-dependencies]
+local = ["torch", "transformers", "sentencepiece", "protobuf"]   # models="local": the models run in this process
+fast = ["pyahocorasick"]               # faster keyword matching on long texts (a regex is used without it)
+
+[tool.setuptools]
+packages = ["nli_component"]
+# the engine: the same modules nli_label.py runs on (installed next to the package)
+py-modules = ["nli_label", "nli_filter", "nli_models", "nli_names", "nli_simple", "nli_formats", "nli_storage",
+              "nli_hypotheses"]
