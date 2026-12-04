@@ -22,6 +22,18 @@ for name in NAMES:
         print(f"  MISSING  {name}")
 print("\nCopy the wheels for:", " ".join(missing) if missing else "(nothing missing)")
 
+# optional: the local translation server and the component for other projects (see whl_files_need.txt)
+print("\nOptional, only for these parts:")
+for what, names in {"tools/serve_translate_local.py": ["accelerate", "psutil"],
+                    "the component (other projects)": ["nli-textfilter"]}.items():
+    gone = []
+    for name in names:
+        try:
+            md.version(name)
+        except md.PackageNotFoundError:
+            gone.append(name)
+    print(f"  {what:<32}", "all installed" if not gone else "missing: " + " ".join(gone))
+
 # optional: corpus input from a server (sftp:// needs paramiko, s3:// / minio:// need boto3; ftp:// nothing)
 OPTIONAL = {"sftp://": "paramiko bcrypt cryptography invoke pynacl cffi pycparser".split(),
             "s3:// minio://": "boto3 botocore jmespath s3transfer python-dateutil six urllib3".split()}

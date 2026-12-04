@@ -27,6 +27,7 @@ From this repository (a folder or a git address):
 pip install D:\hkc\nli_filter2                      # the component, with a model service (no torch)
 pip install "D:\hkc\nli_filter2[local]"             # + torch / transformers: the models run in your process
 pip install "nli-textfilter[local] @ git+https://<host>/<repo>.git@P-11"     # from git
+pip install --no-index --find-links pkgs\h200-ubuntu-py312 nli-textfilter   # offline: the ready wheel in pkgs\<machine>
 ```
 
 It installs the package `nli_component` and the engine modules it runs on (`nli_label`, `nli_filter`, `nli_models`,

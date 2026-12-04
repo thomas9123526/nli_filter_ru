@@ -616,3 +616,46 @@ pkgs/p2000-windows-torch-cu126/sympy-1.14.0-py3-none-any.whl                    
 pkgs/p2000-windows-torch-cu126/torch-2.11.0+cu126-cp310-cp310-win_amd64.whl                                                   #   2596.41 MB  torch with CUDA 12.6 (Pascal GPUs such as the P2000; CUDA runtime + cuDNN inside) (Python 3.10)
 pkgs/p2000-windows-torch-cu126/torch-2.11.0+cu126-cp312-cp312-win_amd64.whl                                                   #   2596.45 MB  torch with CUDA 12.6 (Pascal GPUs such as the P2000; CUDA runtime + cuDNN inside) (Python 3.12)
 pkgs/p2000-windows-torch-cu126/typing_extensions-4.16.0-py3-none-any.whl                                                      #      0.05 MB  torch
+
+# ---------------------------------------------------------------------------------------------------------
+# OPTIONAL: the local translation server (tools/serve_translate_local.py, Hunyuan-MT-7B without vLLM).
+# It loads the model with device_map, which needs accelerate (+ psutil); transformers and torch as above.
+# accelerate 1.16 needs Python 3.11+: the Python 3.10 folders have 1.15.0. Downloaded 2026-12-04.
+# Install offline:
+#   pip install --no-index --find-links <folder with these wheels> accelerate
+
+[rtx5090-windows-py310-translate-server]  pkgs/rtx5090-windows-py310/  2 wheels, 0.5 MB
+pkgs/rtx5090-windows-py310/accelerate-1.15.0-py3-none-any.whl                                                                 #    0.39 MB  tools/serve_translate_local.py (device_map)
+pkgs/rtx5090-windows-py310/psutil-7.2.2-cp37-abi3-win_amd64.whl                                                               #    0.14 MB  accelerate
+
+[windows-py312-translate-server]  pkgs/windows-py312/  2 wheels, 0.5 MB
+pkgs/windows-py312/accelerate-1.16.0-py3-none-any.whl                                                                         #    0.39 MB  tools/serve_translate_local.py (device_map)
+pkgs/windows-py312/psutil-7.2.2-cp37-abi3-win_amd64.whl                                                                       #    0.14 MB  accelerate
+
+[rtx5090-ubuntu-py310-translate-server]  pkgs/rtx5090-ubuntu-py310/  2 wheels, 0.5 MB
+pkgs/rtx5090-ubuntu-py310/accelerate-1.15.0-py3-none-any.whl                                                                  #    0.39 MB  tools/serve_translate_local.py (device_map)
+pkgs/rtx5090-ubuntu-py310/psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl         #    0.16 MB  accelerate
+
+[h200-ubuntu-py312-translate-server]  pkgs/h200-ubuntu-py312/  2 wheels, 0.5 MB
+pkgs/h200-ubuntu-py312/accelerate-1.16.0-py3-none-any.whl                                                                     #    0.39 MB  tools/serve_translate_local.py (device_map)
+pkgs/h200-ubuntu-py312/psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl            #    0.16 MB  accelerate
+
+# ---------------------------------------------------------------------------------------------------------
+# THE COMPONENT for other projects (nli_component.TextFilter, built from this repository's pyproject.toml):
+# a ready wheel, so no build step and no setuptools are needed. Pure Python: the same file in every folder.
+# Install offline (with a model service it needs nothing else; for models="local" also the packages above):
+#   pip install --no-index --find-links <folder with these wheels> nli-textfilter
+# Rebuild after a change:  python -m pip wheel . --no-build-isolation --no-deps -w <folder>
+# (then copy it into the four folders and delete build/ and nli_textfilter.egg-info/).
+
+[rtx5090-windows-py310-component]  pkgs/rtx5090-windows-py310/  1 wheel, 0.13 MB
+pkgs/rtx5090-windows-py310/nli_textfilter-0.1.0-py3-none-any.whl                                                              #    0.13 MB  the component (nli_component.TextFilter, README_component.md)
+
+[windows-py312-component]  pkgs/windows-py312/  1 wheel, 0.13 MB
+pkgs/windows-py312/nli_textfilter-0.1.0-py3-none-any.whl                                                                      #    0.13 MB  the component (nli_component.TextFilter, README_component.md)
+
+[rtx5090-ubuntu-py310-component]  pkgs/rtx5090-ubuntu-py310/  1 wheel, 0.13 MB
+pkgs/rtx5090-ubuntu-py310/nli_textfilter-0.1.0-py3-none-any.whl                                                               #    0.13 MB  the component (nli_component.TextFilter, README_component.md)
+
+[h200-ubuntu-py312-component]  pkgs/h200-ubuntu-py312/  1 wheel, 0.13 MB
+pkgs/h200-ubuntu-py312/nli_textfilter-0.1.0-py3-none-any.whl                                                                  #    0.13 MB  the component (nli_component.TextFilter, README_component.md)
